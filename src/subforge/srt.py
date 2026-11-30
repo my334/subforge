@@ -507,7 +507,9 @@ def validate_cues(
     """Check cues for common quality problems; returns a list of issues.
 
     Each issue is a dict with ``cue`` (1-based position), ``level``
-    ("error" or "warning"), ``kind`` and ``message``.
+    ("error" or "warning"), ``kind`` and ``message``. A cue whose start
+    or end time is not a finite number is an error: it cannot be
+    written out as a timestamp at all.
     """
 
     if max_chars_per_line <= 0:
@@ -540,6 +542,17 @@ def validate_cues(
 
         if not cue.text.strip():
             add("error", "empty", "cue has no text")
+            continue
+        if not (math.isfinite(cue.start) and math.isfinite(cue.end)):
+            # A cue built directly with a NaN/inf timing (the parsers
+            # never produce one) used to slip through as misleading
+            # warnings: a NaN start reported "too_short" with a 0.00s
+            # duration, an inf end "too_long" with an inf duration.
+            # Name the real problem instead — the timing itself is not
+            # a usable number and the cue cannot be written out — the
+            # same non-finite class the other core functions already
+            # reject up front.
+            add("error", "non_finite_timing", "start or end time is not a finite number")
             continue
         if cue.end <= cue.start:
             add("error", "non_positive_duration", "end time is not after start time")

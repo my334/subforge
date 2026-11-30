@@ -221,6 +221,27 @@ class SubtitleTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_cues(cue, max_duration=bad)
 
+    def test_validate_flags_non_finite_timings(self):
+        # A cue with a NaN/inf timing used to slip through as
+        # misleading warnings: a NaN start reported "too_short" with a
+        # 0.00s duration, an inf end "too_long" with an inf duration.
+        # The real problem is the timing itself — it is not a usable
+        # number and the cue cannot be written out — so validate must
+        # report it as an error, not a timing warning.
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            issues = validate_cues([Cue(start=bad, end=3.0, text="Hello")])
+            self.assertEqual(
+                [(i["level"], i["kind"]) for i in issues],
+                [("error", "non_finite_timing")],
+            )
+            issues = validate_cues([Cue(start=0.0, end=bad, text="Hello")])
+            self.assertEqual(
+                [(i["level"], i["kind"]) for i in issues],
+                [("error", "non_finite_timing")],
+            )
+        # A finite cue is unaffected.
+        self.assertEqual(validate_cues([Cue(start=0.0, end=3.0, text="Hello")]), [])
+
     def test_validate_no_false_overlap_for_unsorted_disjoint_cues(self):
         # Disjoint cues out of chronological order must not be reported
         # as overlapping (the old max-end-so-far check did exactly that),
