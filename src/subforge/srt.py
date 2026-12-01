@@ -18,9 +18,14 @@ _TIME_RE = re.compile(
     r"(?:(?P<h>\d+):)?(?P<m>\d{2}):(?P<s>\d{2})[,.](?P<ms>\d+)"
 )
 _TIMING_RE = re.compile(
-    r"(?P<start>(?:\d+:)?\d{2}:\d{2}[,.]\d+)\s+-->\s+"
+    r"(?P<start>(?:\d+:)?\d{2}:\d{2}[,.]\d+)\s*-->\s*"
     r"(?P<end>(?:\d+:)?\d{2}:\d{2}[,.]\d+)(?:\s+.*)?$"
 )
+# The spaces around "-->" are optional: some exporters write
+# "00:00:01,000-->00:00:03,500" with no spaces at all, and the old
+# "\s+-->\s+" dropped every cue in such a file instead of parsing
+# it. The timestamps on both sides still pin the match, so a
+# dialogue line cannot be mistaken for a timing line.
 _TAG_RE = re.compile(r"</?[A-Za-z][^>]*>|\{\\[^}]+\}")
 # Only strip things that are actually tags. The old pattern also ate
 # literal text that merely looked tag-like: "{laughs}" vanished from

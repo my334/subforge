@@ -382,6 +382,36 @@ class SubtitleTests(unittest.TestCase):
         self.assertEqual(len(cues), 1)
         self.assertEqual(cues[0].text, "Good cue")
 
+    def test_parse_accepts_timing_arrow_without_spaces(self):
+        # Some exporters write the timing arrow with no spaces around
+        # it ("00:00:01,000-->00:00:03,500"); the timing regex used to
+        # require whitespace on both sides, so every cue in such a
+        # file was silently dropped instead of parsed. One-sided
+        # spacing fails the same way, in SRT and in WebVTT alike.
+        cases = [
+            (
+                "1\n00:00:01,000-->00:00:03,500\nHello no spaces\n",
+                parse_srt,
+            ),
+            (
+                "1\n00:00:01,000 -->00:00:03,500\nHello one side\n",
+                parse_srt,
+            ),
+            (
+                "1\n00:00:01,000--> 00:00:03,500\nHello other side\n",
+                parse_srt,
+            ),
+            (
+                "WEBVTT\n\n00:00:01.000-->00:00:03.500\nHello VTT\n",
+                parse_vtt,
+            ),
+        ]
+        for text, parser in cases:
+            cues = parser(text)
+            self.assertEqual(len(cues), 1)
+            self.assertEqual(cues[0].start, 1.0)
+            self.assertEqual(cues[0].end, 3.5)
+
     def test_parse_vtt_accepts_short_mm_ss_timestamps(self):
         # WebVTT allows MM:SS.mmm for cues under one hour; such cues used
         # to be silently dropped because the timing regex required hours.
