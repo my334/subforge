@@ -296,6 +296,24 @@ class CliInputTests(unittest.TestCase):
             cmd_clean(args)
         self.assertIn("min-duration", str(ctx.exception))
 
+    def test_clean_non_finite_cue_timing_gives_clear_error(self):
+        # clean_cues rejects a cue whose timings are not finite
+        # numbers (a NaN timing used to corrupt neighbouring cues in
+        # the overlap repair); the CLI must surface that as a usable
+        # message, not a raw ValueError traceback. The parsers never
+        # produce such a cue, so _read_cues is patched to hand one in.
+        args = Namespace(
+            input=Path("examples/sample.srt"),
+            output=Path("out.srt"),
+            keep_overlaps=False,
+            min_duration=0.4,
+        )
+        bad = [Cue(start=float("nan"), end=2.0, text="hi")]
+        with patch("subforge.cli._read_cues", return_value=bad):
+            with self.assertRaises(SystemExit) as ctx:
+                cmd_clean(args)
+        self.assertIn("finite", str(ctx.exception))
+
     def test_split_negative_limits_give_clear_error(self):
         # split --max-chars -5 / --max-duration -1 used to be accepted
         # and silently behave like "disabled" (0 disables a rule, so a

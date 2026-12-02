@@ -146,11 +146,17 @@ def cmd_clean(args: argparse.Namespace) -> int:
     _require_finite(args.min_duration, "min-duration")
     if args.min_duration < 0:
         raise SystemExit("min-duration must not be negative")
-    cues = clean_cues(
-        _read_cues(args.input),
-        fix_overlaps=not args.keep_overlaps,
-        min_duration=args.min_duration,
-    )
+    try:
+        cues = clean_cues(
+            _read_cues(args.input),
+            fix_overlaps=not args.keep_overlaps,
+            min_duration=args.min_duration,
+        )
+    except ValueError as exc:
+        # clean_cues rejects a cue whose timings are not finite
+        # numbers; surface it as a clean CLI error instead of a raw
+        # traceback, like the other bad-limit checks.
+        raise SystemExit(str(exc)) from None
     _write_cues(args.output, cues)
     print(f"Cleaned {len(cues)} cues -> {args.output}")
     return 0

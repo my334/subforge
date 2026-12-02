@@ -103,6 +103,50 @@ class SubtitleTests(unittest.TestCase):
         self.assertEqual(clean_text("&lt;i&gt;not a tag&lt;/i&gt;"), "<i>not a tag</i>")
         self.assertEqual(clean_text("&quot;Hi&quot;"), '"Hi"')
 
+    def test_clean_strips_vtt_timestamp_tags(self):
+        # WebVTT cue text can carry timestamp tags ("<00:00:02.000>")
+        # for karaoke highlighting. They start with a digit, so the
+        # HTML-tag pattern (letter after "<") missed them and they
+        # survived cleaning as literal text in the output. Both the
+        # HH:MM:SS.mmm and short MM:SS.mmm forms go, while literal
+        # angle-bracket text that is not a timestamp tag survives.
+        self.assertEqual(
+            clean_text("Hello <00:00:02.000>world <00:00:03.500>again"),
+            "Hello world again",
+        )
+        self.assertEqual(clean_text("short <00:02.000>form"), "short form")
+        self.assertEqual(clean_text("meet at <12:30> ok"), "meet at <12:30> ok")
+        self.assertEqual(clean_text("Tom <3 Jerry"), "Tom <3 Jerry")
+
+    def test_clean_turns_br_into_line_break(self):
+        # "<br>" is a line break in HTML-ish caption exports; deleting
+        # it like other tags joined the surrounding words ("line
+        # one<br>line two" became "line oneline two"). It becomes a
+        # real line break instead, in all its spellings, while an
+        # escaped "&lt;br&gt;" stays literal text.
+        self.assertEqual(clean_text("line one<br>line two"), "line one\nline two")
+        self.assertEqual(clean_text("line one<br/>line two"), "line one\nline two")
+        self.assertEqual(clean_text("line one<BR />line two"), "line one\nline two")
+        self.assertEqual(clean_text("a&lt;br&gt;b"), "a<br>b")
+
+    def test_clean_rejects_non_finite_cue_timings(self):
+        # A cue built directly with a NaN/inf timing used to poison
+        # the sort and overlap repair: every NaN comparison is False,
+        # so the good 0-1s cue after a NaN one was silently moved to
+        # 2.0-2.4s, and the result only crashed later in
+        # format_timestamp. clean must reject such a cue up front,
+        # like the other core functions reject non-finite numbers.
+        good = Cue(start=0.0, end=1.0, text="ok")
+        for bad in (
+            Cue(start=float("nan"), end=2.0, text="hi"),
+            Cue(start=0.0, end=float("inf"), text="hi"),
+            Cue(start=float("-inf"), end=1.0, text="hi"),
+        ):
+            with self.assertRaises(ValueError):
+                clean_cues([bad, good])
+        # The good cue on its own is untouched by the rejection path.
+        self.assertEqual(clean_cues([good])[0].start, 0.0)
+
     def test_scale_cues_for_fps_conversion(self):
         cues = parse_srt(SAMPLE_SRT)
         scaled = scale_cues(cues, 2.0)

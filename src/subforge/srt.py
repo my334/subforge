@@ -26,13 +26,20 @@ _TIMING_RE = re.compile(
 # "\s+-->\s+" dropped every cue in such a file instead of parsing
 # it. The timestamps on both sides still pin the match, so a
 # dialogue line cannot be mistaken for a timing line.
-_TAG_RE = re.compile(r"</?[A-Za-z][^>]*>|\{\\[^}]+\}")
+_TAG_RE = re.compile(
+    r"</?[A-Za-z][^>]*>|<(?:\d+:)?\d{2}:\d{2}[,.]\d+>|\{\\[^}]+\}"
+)
+_BR_RE = re.compile(r"<br\b[^>]*>", re.IGNORECASE)
 # Only strip things that are actually tags. The old pattern also ate
 # literal text that merely looked tag-like: "{laughs}" vanished from
 # "He said {laughs} loudly" (a real ASS override always starts with a
 # backslash, e.g. {\an8}), and "5 < 10 > 3" lost its middle because any
 # "<...>" counted as a tag. An HTML tag must start with a letter (after
-# an optional "/"), so bare "<3" and comparisons survive too.
+# an optional "/"), so bare "<3" and comparisons survive too. The
+# middle alternative is a WebVTT timestamp tag ("<00:00:02.000>", used
+# for karaoke highlighting): it starts with a digit, so the HTML
+# alternative missed it and the tag survived cleaning as literal text,
+# but its full timestamp shape still cannot match a comparison.
 
 
 @dataclass
@@ -294,9 +301,13 @@ def clean_text(text: str) -> str:
     or "&nbsp;" where the dialogue really means "&", "<" or a space.
     Decoding happens after the tags are stripped, so an escaped tag in
     the source ("&lt;i&gt;") stays literal text instead of being
-    removed as if it were markup.
+    removed as if it were markup. A "<br>" is a line break, not a tag
+    to delete: removing it joined the words around it ("line
+    one<br>line two" became "line oneline two"), so it is turned into
+    a newline first, like the real line breaks already in the text.
     """
 
+    text = _BR_RE.sub("\n", text)
     text = _TAG_RE.sub("", text)
     text = html.unescape(text)
     lines = [" ".join(line.split()) for line in text.splitlines()]
@@ -322,6 +333,16 @@ def clean_cues(cues: Iterable[Cue], *, fix_overlaps: bool = True, min_duration: 
         text = clean_text(cue.text)
         if not text:
             continue
+        if not (math.isfinite(cue.start) and math.isfinite(cue.end)):
+            # A cue built directly with a NaN/inf timing (the parsers
+            # never produce one) poisoned the sort and overlap repair
+            # below: every NaN comparison is False, so a good cue after
+            # a NaN one was moved to the NaN cue's end time, and the
+            # result only crashed later in format_timestamp. Reject it
+            # here instead — the same non-finite class the other core
+            # functions already reject up front. (An empty cue is
+            # dropped above either way, so it never reaches this.)
+            raise ValueError("cue timings must be finite numbers")
         end = cue.end
         if end <= cue.start:
             end = cue.start + min_duration
