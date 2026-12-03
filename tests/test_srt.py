@@ -336,6 +336,51 @@ class SubtitleTests(unittest.TestCase):
         self.assertEqual(pieces[-1].end, 11.0)
         self.assertEqual("".join(p.text for p in pieces), cue.text)
 
+    def test_split_cjk_by_duration_with_default_max_chars(self):
+        # A duration-driven split of CJK text silently did nothing
+        # under the default max_chars: the hard-cut fallback cut at
+        # the 42-char ceiling instead of the even-split size, so a
+        # 28-char cue lasting 11s came out as one 11s piece, and a
+        # 48-char cue lasting 30s as a 26s piece plus a tail. (The
+        # CJK duration test above disables max_chars, which made the
+        # ceiling equal the target and hid this.) CJK characters are
+        # word-sized units, so the fallback now cuts at the
+        # even-split size for CJK text — while a one-word Latin cue
+        # is still never sliced into letters for the duration rule.
+        cases = [
+            (
+                Cue(
+                    start=0.0,
+                    end=11.0,
+                    text="这是一个没有空格的长句子用来测试中文断句功能是否正常工作",
+                ),
+                3,
+            ),
+            (
+                Cue(
+                    start=0.0,
+                    end=30.0,
+                    text="这是一个没有空格的长句子用来测试中文断句功能是否正常工作这是一个没有空格的长句子用来测试中文断句",
+                ),
+                6,
+            ),
+        ]
+        for cue, expected in cases:
+            pieces = split_cues([cue], max_chars=42, max_duration=5.0)
+            self.assertEqual(len(pieces), expected)
+            self.assertEqual(pieces[0].start, cue.start)
+            self.assertEqual(pieces[-1].end, cue.end)
+            for prev, cur in zip(pieces, pieces[1:]):
+                self.assertAlmostEqual(prev.end, cur.start, places=6)
+            for piece in pieces:
+                self.assertLessEqual(len(piece.text), 42)
+                self.assertLessEqual(piece.duration, 5.0 + 1e-9)
+            self.assertEqual("".join(p.text for p in pieces), cue.text)
+        word = Cue(start=0.0, end=15.0, text="Hello")
+        self.assertEqual(
+            split_cues([word], max_chars=42, max_duration=5.0), [word]
+        )
+
     def test_parse_timestamp_rejects_absurd_hour_counts(self):
         # A timestamp with hundreds of digits of hours overflowed the
         # int-to-float conversion and crashed the whole parse with a

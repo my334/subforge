@@ -4,6 +4,13 @@ All notable changes to SubForge are documented here.
 
 ## Unreleased
 
+- **`split`** fix: a duration-driven split of CJK (no-space) text now
+  works under the default `--max-chars 42`. The hard-cut fallback cut
+  at the 42-char ceiling instead of the even-split size, so a 28-char
+  cue lasting 11s came out unsplit and a 48-char cue lasting 30s as
+  one 26s piece plus a tail. CJK characters are word-sized units, so
+  the fallback now cuts at the even-split size for CJK text; a
+  one-word Latin cue is still never sliced into letters.
 - **CLI** fix: `extract-audio`, `burn` and `transcribe` now reject an
   unwritable output path up front ("cannot write output file ...:
   parent directory does not exist") instead of handing it to ffmpeg,

@@ -30,6 +30,12 @@ _TAG_RE = re.compile(
     r"</?[A-Za-z][^>]*>|<(?:\d+:)?\d{2}:\d{2}[,.]\d+>|\{\\[^}]+\}"
 )
 _BR_RE = re.compile(r"<br\b[^>]*>", re.IGNORECASE)
+_CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u309f\u30a0-\u30ff]")
+# CJK ideographs and Japanese kana: scripts written without spaces
+# between words, where each character is a word-sized unit and a
+# character cut is a usable split boundary (see _split_text_chunks).
+# Hangul is left out on purpose: Korean separates words with spaces,
+# so it goes through the ordinary word-boundary path.
 # Only strip things that are actually tags. The old pattern also ate
 # literal text that merely looked tag-like: "{laughs}" vanished from
 # "He said {laughs} loudly" (a real ASS override always starts with a
@@ -418,7 +424,20 @@ def _split_text_chunks(text: str, parts: int, max_chars: int) -> list[str]:
             # to the ceiling is still better than a hard cut.
             cut = rest.rfind(" ", target + 1, min(len(rest), ceiling + 1))
         if cut < target // 2:  # no usable word boundary: hard cut (CJK etc.)
-            cut = min(max(target, ceiling), len(rest))
+            if _CJK_RE.search(rest.split(" ", 1)[0]):
+                # Cut at the even-split size, not the ceiling: cutting
+                # at the ceiling swallowed a whole short CJK cue (28
+                # chars under a 42-char ceiling) into a single piece,
+                # so a duration-driven split silently did nothing, and
+                # a longer CJK cue came out as one 26s piece plus a
+                # tail. A CJK character is a word-sized unit, so a
+                # character cut is a word boundary there. Text whose
+                # first word is not CJK keeps the ceiling cut below,
+                # so a one-word Latin cue is never sliced into letters
+                # just to satisfy the duration rule.
+                cut = min(target, len(rest))
+            else:
+                cut = min(max(target, ceiling), len(rest))
             chunks.append(rest[:cut])
             rest = rest[cut:].lstrip()
         else:
