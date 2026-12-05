@@ -72,6 +72,9 @@ def parse_timestamp(value: str) -> float:
     used to be silently dropped too. Fractions longer than 3 digits
     (microsecond precision, e.g. ".123456" from some exporters) are
     rounded to the nearest millisecond instead of rejecting the cue.
+    A timestamp too large to write back out (above ~1.8e305 s, where
+    the seconds-to-milliseconds conversion overflows) is rejected, so
+    a parsed cue can always be written again.
     """
 
     match = _TIME_RE.fullmatch(value.strip())
@@ -89,13 +92,23 @@ def parse_timestamp(value: str) -> float:
         # Without this, "00:75:00,000" would silently parse as 4500s.
         raise ValueError(f"Invalid timestamp: {value!r}")
     try:
-        return hours * 3600 + minutes * 60 + seconds + millis / 1000
+        total = hours * 3600 + minutes * 60 + seconds + millis / 1000
     except OverflowError:
         # An absurd hour count (hundreds of digits) overflows the
         # int-to-float conversion: fail like any other invalid
         # timestamp, so the parsers skip the cue instead of the whole
         # parse dying with a raw OverflowError traceback.
         raise ValueError(f"Invalid timestamp: {value!r}") from None
+    if not _is_writable_timestamp(total):
+        # A merely huge hour count (10**303 hours -> 3.6e306 s) stays
+        # finite, so it slipped past the OverflowError guard above,
+        # but format_timestamp converts seconds to integer
+        # milliseconds and overflows on it: the cue parsed fine and
+        # only crashed at write time, as a raw traceback through the
+        # CLI. Reject it here, like any other out-of-range timestamp,
+        # so the parsers skip just that cue.
+        raise ValueError(f"Invalid timestamp: {value!r}")
+    return total
 
 
 def _is_writable_timestamp(value: float) -> bool:
@@ -287,13 +300,25 @@ def shift_cues(cues: Iterable[Cue], offset_seconds: float) -> list[Cue]:
         raise ValueError("offset_seconds must be a finite number")
     shifted: list[Cue] = []
     for cue in cues:
+        if not (math.isfinite(cue.start) and math.isfinite(cue.end)):
+            # A NaN/inf cue timing (built directly; the parsers never
+            # produce one) made the writable check below report a
+            # misleading "overflow to infinity" for what is really a
+            # non-finite input — name the actual problem, like
+            # clean_cues does.
+            raise ValueError("cue timings must be finite numbers")
         start = cue.start + offset_seconds
         end = cue.end + offset_seconds
-        if not (_is_writable_timestamp(start) and _is_writable_timestamp(end)):
+        if not (math.isfinite(start) and math.isfinite(end)):
             # A finite offset can still overflow the timings (1e308 s
-            # on a 3.5 s cue): the unformattable timings only crashed
-            # later in format_timestamp with a raw OverflowError.
+            # on a 3.5 s cue): the inf timings only crashed later in
+            # format_timestamp with a raw OverflowError.
             raise ValueError("shifted timings overflow to infinity")
+        if not (_is_writable_timestamp(start) and _is_writable_timestamp(end)):
+            # Finite but above ~1.8e305 s: format_timestamp overflows
+            # converting it to integer milliseconds, so the shifted
+            # cue still could not be written out.
+            raise ValueError("shifted timings are too large to write as timestamps")
         if end <= 0:
             continue
         shifted.append(replace(cue, start=max(0.0, start), end=end))
@@ -349,6 +374,13 @@ def clean_cues(cues: Iterable[Cue], *, fix_overlaps: bool = True, min_duration: 
             # functions already reject up front. (An empty cue is
             # dropped above either way, so it never reaches this.)
             raise ValueError("cue timings must be finite numbers")
+        if not (_is_writable_timestamp(cue.start) and _is_writable_timestamp(cue.end)):
+            # Finite is not enough: a timing above ~1.8e305 s (built
+            # directly; the parsers now reject it) overflows the
+            # seconds-to-milliseconds conversion in format_timestamp,
+            # so the cleaned cue only crashed at write time. Reject
+            # it here, like the non-finite case above.
+            raise ValueError("cue timings are too large to write as timestamps")
         end = cue.end
         if end <= cue.start:
             end = cue.start + min_duration
@@ -361,6 +393,14 @@ def clean_cues(cues: Iterable[Cue], *, fix_overlaps: bool = True, min_duration: 
                 cur.start = prev.end
                 if cur.end <= cur.start:
                     cur.end = cur.start + min_duration
+    for cue in cleaned:
+        if not (_is_writable_timestamp(cue.start) and _is_writable_timestamp(cue.end)):
+            # A huge min_duration can push a repaired end (start +
+            # min_duration, in either repair above) past the
+            # formattable range even when every input cue was fine.
+            raise ValueError(
+                "min_duration is too large: a repaired cue end cannot be written as a timestamp"
+            )
     return cleaned
 
 
@@ -381,14 +421,23 @@ def scale_cues(cues: Iterable[Cue], factor: float) -> list[Cue]:
         raise ValueError("factor must be positive")
     scaled: list[Cue] = []
     for cue in cues:
+        if not (math.isfinite(cue.start) and math.isfinite(cue.end)):
+            # Same non-finite-input case as shift_cues: name the
+            # actual problem instead of a misleading overflow report.
+            raise ValueError("cue timings must be finite numbers")
         start = cue.start * factor
         end = cue.end * factor
-        if not (_is_writable_timestamp(start) and _is_writable_timestamp(end)):
+        if not (math.isfinite(start) and math.isfinite(end)):
             # A finite factor can still overflow the timings (a 3.5 s
-            # cue scaled by 1e308): the unformattable timings only
-            # crashed later in format_timestamp with a raw
-            # OverflowError traceback.
+            # cue scaled by 1e308): the inf timings only crashed
+            # later in format_timestamp with a raw OverflowError
+            # traceback.
             raise ValueError("scaled timings overflow to infinity")
+        if not (_is_writable_timestamp(start) and _is_writable_timestamp(end)):
+            # Finite but above ~1.8e305 s: format_timestamp overflows
+            # converting it to integer milliseconds, so the scaled
+            # cue still could not be written out.
+            raise ValueError("scaled timings are too large to write as timestamps")
         scaled.append(replace(cue, start=start, end=end))
     return scaled
 
@@ -503,6 +552,16 @@ def split_cues(
         raise ValueError("max_duration must not be negative (0 disables the duration rule)")
     result: list[Cue] = []
     for cue in cues:
+        if not (math.isfinite(cue.start) and math.isfinite(cue.end)):
+            # A NaN timing reads as duration 0 (max(0.0, nan) is 0.0),
+            # so the cue used to pass through untouched and only
+            # crash at write time; reject it up front, like
+            # clean_cues does.
+            raise ValueError("cue timings must be finite numbers")
+        if not (_is_writable_timestamp(cue.start) and _is_writable_timestamp(cue.end)):
+            # Finite but above ~1.8e305 s: the pieces would inherit
+            # timings format_timestamp cannot write.
+            raise ValueError("cue timings are too large to write as timestamps")
         flat_len = len(" ".join(cue.text.split()))
         parts = 1
         if max_chars > 0 and flat_len > max_chars:
@@ -553,8 +612,8 @@ def validate_cues(
 
     Each issue is a dict with ``cue`` (1-based position), ``level``
     ("error" or "warning"), ``kind`` and ``message``. A cue whose start
-    or end time is not a finite number is an error: it cannot be
-    written out as a timestamp at all.
+    or end time is not a finite number, or is too large to write as a
+    timestamp, is an error: it cannot be written out at all.
     """
 
     if max_chars_per_line <= 0:
@@ -598,6 +657,15 @@ def validate_cues(
             # same non-finite class the other core functions already
             # reject up front.
             add("error", "non_finite_timing", "start or end time is not a finite number")
+            continue
+        if not (_is_writable_timestamp(cue.start) and _is_writable_timestamp(cue.end)):
+            # Finite but above ~1.8e305 s: format_timestamp overflows
+            # converting it to integer milliseconds, so the cue still
+            # cannot be written out — the same "cannot be written"
+            # problem as the non-finite case above. Report it as its
+            # own error instead of a too_long warning carrying a
+            # 300-digit duration.
+            add("error", "unwritable_timing", "start or end time is too large to write as a timestamp")
             continue
         if cue.end <= cue.start:
             add("error", "non_positive_duration", "end time is not after start time")

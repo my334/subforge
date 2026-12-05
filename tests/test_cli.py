@@ -11,6 +11,7 @@ from subforge.cli import (
     _write_cues,
     cmd_burn,
     cmd_clean,
+    cmd_convert,
     cmd_extract_audio,
     cmd_fps,
     cmd_info,
@@ -508,6 +509,10 @@ class CliInputTests(unittest.TestCase):
         # format_timestamp with a raw OverflowError traceback. Like
         # the other bad-limit checks, the commands must fail up front
         # with a usable message instead.
+        # The two cases fail differently and now say so: shifting by
+        # 1e308 s lands on a finite timing that is merely too large
+        # to write as a timestamp, while the 1e308 fps factor
+        # multiplies a timing all the way to inf.
         cases = [
             (
                 cmd_shift,
@@ -516,6 +521,7 @@ class CliInputTests(unittest.TestCase):
                     output=Path("out.srt"),
                     seconds=1e308,
                 ),
+                "too large",
             ),
             (
                 cmd_fps,
@@ -525,12 +531,13 @@ class CliInputTests(unittest.TestCase):
                     from_fps=1e308,
                     to_fps=1.0,
                 ),
+                "overflow",
             ),
         ]
-        for func, args in cases:
+        for func, args, wording in cases:
             with self.assertRaises(SystemExit) as ctx:
                 func(args)
-            self.assertIn("overflow", str(ctx.exception))
+            self.assertIn(wording, str(ctx.exception))
 
     def test_split_tiny_max_duration_gives_clear_error(self):
         # --max-duration 1e-308 on a multi-second cue overflowed the
@@ -585,6 +592,30 @@ class CliInputTests(unittest.TestCase):
         self.assertEqual(cues, [])
         self.assertIn("no subtitle cues found", buf.getvalue())
         self.assertIn("garbage.srt", buf.getvalue())
+
+    def test_convert_skips_unwritable_timestamp_cue(self):
+        # A timestamp with 10**303 hours is finite (3.6e306 s) but
+        # too large to write back out: it used to parse fine and
+        # then crash convert with a raw ValueError traceback from
+        # format_timestamp. Now the cue is skipped at parse time,
+        # like any other out-of-range timestamp, and the good cue
+        # converts normally.
+        huge = str(10**303) + ":00:01,000"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "huge.srt"
+            path.write_text(
+                "1\n" + huge + " --> " + huge + "\nBad cue\n\n"
+                "2\n00:00:06,000 --> 00:00:08,000\nGood cue\n"
+            )
+            out = Path(tmpdir) / "huge.vtt"
+            buf = io.StringIO()
+            with patch("sys.stdout", buf):
+                result = cmd_convert(Namespace(input=path, output=out))
+            written = out.read_text()
+        self.assertEqual(result, 0)
+        self.assertIn("Converted 1 cues", buf.getvalue())
+        self.assertIn("Good cue", written)
+        self.assertNotIn("Bad cue", written)
 
     def test_info_json_on_empty_file_is_still_json(self):
         # info --json on a file with no cues used to print plain text

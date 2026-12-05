@@ -4,6 +4,19 @@ All notable changes to SubForge are documented here.
 
 ## Unreleased
 
+- **Timestamps** fix: a finite but unwritable timing (above
+  ~1.8e305 s, e.g. a timestamp with 10**303 hours) no longer parses
+  fine and then crashes at write time with a raw traceback through
+  the CLI. `parse_timestamp` now rejects it like any other
+  out-of-range timestamp, so the parsers skip just that cue and a
+  parsed cue can always be written again. The same hole is closed
+  in the transforms: `shift_cues` / `scale_cues` / `split_cues` /
+  `clean_cues` reject unwritable cue timings up front (a huge
+  `min_duration` that pushes a repaired end past the writable range
+  is rejected too), `validate` reports them as an
+  `unwritable_timing` error instead of a too-long warning with a
+  300-digit duration, and a NaN cue timing is now named as
+  non-finite instead of being misreported as an overflow.
 - **`split`** fix: a duration-driven split of CJK (no-space) text now
   works under the default `--max-chars 42`. The hard-cut fallback cut
   at the 42-char ceiling instead of the even-split size, so a 28-char

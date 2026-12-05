@@ -414,6 +414,67 @@ class SubtitleTests(unittest.TestCase):
         scaled = scale_cues(cue, 2.0)
         self.assertEqual(scaled[0].end, 7.0)
 
+    def test_parse_timestamp_rejects_unwritable_hour_counts(self):
+        # 10**303 hours is finite (3.6e306 s), so it slipped past the
+        # OverflowError guard for absurd hour counts, but
+        # format_timestamp converts seconds to integer milliseconds
+        # and overflows on it: the cue parsed fine and only crashed
+        # at write time, as a raw traceback through the CLI. Like any
+        # other out-of-range timestamp it must fail with ValueError
+        # so the parsers skip just that cue — while a merely large
+        # timestamp still parses and round-trips.
+        huge = str(10**303) + ":00:01,000"
+        with self.assertRaises(ValueError):
+            parse_timestamp(huge)
+        text = (
+            "1\n" + huge + " --> " + huge + "\nBad cue\n\n"
+            "2\n00:00:06,000 --> 00:00:08,000\nGood cue\n"
+        )
+        cues = parse_srt(text)
+        self.assertEqual(len(cues), 1)
+        self.assertEqual(cues[0].text, "Good cue")
+        self.assertIn("00:00:06,000 --> 00:00:08,000", write_srt(cues))
+        self.assertEqual(parse_timestamp("100000:00:00,000"), 360000000.0)
+        self.assertEqual(format_timestamp(360000000.0), "100000:00:00,000")
+
+    def test_core_functions_reject_unwritable_cue_timings(self):
+        # A cue built directly with a finite timing above ~1.8e305 s
+        # cannot be written as a timestamp (the milliseconds
+        # conversion overflows), so every transform must reject it
+        # up front instead of passing it through to crash at write
+        # time. A NaN timing must be named as non-finite, not
+        # misreported as an overflow.
+        huge = [Cue(start=1e306, end=2e306, text="Hello world")]
+        with self.assertRaisesRegex(ValueError, "too large"):
+            shift_cues(huge, 0.0)
+        with self.assertRaisesRegex(ValueError, "too large"):
+            scale_cues(huge, 1.0)
+        with self.assertRaisesRegex(ValueError, "too large"):
+            split_cues(huge)
+        with self.assertRaisesRegex(ValueError, "too large"):
+            clean_cues(huge)
+        nan_cue = [Cue(start=float("nan"), end=2.0, text="Hello world")]
+        with self.assertRaisesRegex(ValueError, "finite"):
+            shift_cues(nan_cue, 1.0)
+        with self.assertRaisesRegex(ValueError, "finite"):
+            split_cues(nan_cue)
+        # A huge min_duration can push a repaired end past the
+        # writable range even when the cue itself was fine.
+        with self.assertRaisesRegex(ValueError, "min_duration"):
+            clean_cues([Cue(start=0.0, end=0.0, text="hi")], min_duration=1e308)
+        repaired = clean_cues([Cue(start=0.0, end=0.0, text="hi")], min_duration=3600.0)
+        self.assertEqual(repaired[0].end, 3600.0)
+
+    def test_validate_flags_unwritable_timings(self):
+        # Finite but above ~1.8e305 s: the cue still cannot be
+        # written out, so validate reports it as an error of its own
+        # instead of a too_long warning with a 300-digit duration.
+        issues = validate_cues([Cue(start=1e306, end=2e306, text="Hello")])
+        self.assertEqual(
+            [(i["level"], i["kind"]) for i in issues],
+            [("error", "unwritable_timing")],
+        )
+
     def test_parse_timestamp_rejects_out_of_range_fields(self):
         self.assertEqual(parse_timestamp("00:59:59,999"), 3599.999)
         for bad in ("00:60:00,000", "00:75:00,000", "00:00:60,000", "00:00:90,500"):
