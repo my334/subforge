@@ -236,9 +236,18 @@ class SubtitleTests(unittest.TestCase):
             {"max_cps": -5.0},
             {"min_duration": -0.1},
             {"max_duration": 0},
+            # Each limit is fine on its own, but together no duration
+            # can satisfy both: a 4s cue was reported as too_short
+            # and too_long at the same time.
+            {"min_duration": 5.0, "max_duration": 3.0},
         ):
             with self.assertRaises(ValueError):
                 validate_cues(cue, **kwargs)
+        # Equal limits are satisfiable (exactly that duration passes),
+        # so only min > max is rejected.
+        self.assertEqual(
+            validate_cues(cue, min_duration=3.0, max_duration=3.0), []
+        )
 
     def test_core_functions_reject_non_finite_numbers(self):
         # The CLI already rejects nan/inf options up front, but the

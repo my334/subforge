@@ -92,7 +92,13 @@ def _read_cues(path: Path) -> list[Cue]:
     return cues
 
 
+def _require_subtitle_output(path: Path) -> None:
+    if path.suffix.lower() not in {".srt", ".vtt", ".txt", ".ass"}:
+        raise SystemExit("Output must end in .srt, .vtt, .txt, or .ass")
+
+
 def _write_cues(path: Path, cues: list[Cue]) -> None:
+    _require_subtitle_output(path)
     suffix = path.suffix.lower()
     if suffix == ".srt":
         content = write_srt(cues)
@@ -100,10 +106,8 @@ def _write_cues(path: Path, cues: list[Cue]) -> None:
         content = write_vtt(cues)
     elif suffix == ".txt":
         content = write_txt(cues)
-    elif suffix == ".ass":
-        content = write_ass(cues)
     else:
-        raise SystemExit("Output must end in .srt, .vtt, .txt, or .ass")
+        content = write_ass(cues)
     try:
         path.write_text(content, encoding="utf-8")
     except OSError as exc:
@@ -266,6 +270,11 @@ def cmd_validate(args: argparse.Namespace) -> int:
         raise SystemExit("min-duration must not be negative")
     if args.max_duration <= 0:
         raise SystemExit("max-duration must be positive")
+    if args.min_duration > args.max_duration:
+        # The pair passes each check on its own but no duration can
+        # satisfy both: a 4s cue at --min-duration 5 --max-duration 3
+        # was reported as too short and too long at the same time.
+        raise SystemExit("min-duration must not exceed max-duration")
     cues = _read_cues(args.input)
     issues = validate_cues(
         cues,
@@ -389,6 +398,12 @@ def cmd_burn(args: argparse.Namespace) -> int:
 def cmd_transcribe(args: argparse.Namespace) -> int:
     _require_input_file(args.input)
     _require_writable_output(args.output)
+    # The output format used to be checked only in _write_cues, after
+    # the model had been loaded and the audio transcribed: a typo'd
+    # extension (out.xyz) cost a full transcription run before failing
+    # with "Output must end in ...". Reject it up front, before the
+    # faster-whisper import, like the other bad-path checks.
+    _require_subtitle_output(args.output)
     try:
         from faster_whisper import WhisperModel
     except ImportError:

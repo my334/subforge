@@ -4,6 +4,18 @@ All notable changes to SubForge are documented here.
 
 ## Unreleased
 
+- **`validate`** fix: `--min-duration` greater than `--max-duration`
+  is now rejected up front ("min-duration must not exceed
+  max-duration"). Each limit passed its own check, but together no
+  duration could satisfy both, so a 4s cue at min 5 / max 3 was
+  reported as too short and too long at the same time. Equal limits
+  still work (exactly that duration passes); the library function
+  `validate_cues` rejects the pair the same way.
+- **`transcribe`** fix: an output path with an unsupported extension
+  (e.g. `out.xyz`) is now rejected before the faster-whisper import
+  and model load. The format was only checked when writing the
+  result, so a typo'd extension cost a full transcription run before
+  failing with "Output must end in .srt, .vtt, .txt, or .ass".
 - **Timestamps** fix: a finite but unwritable timing (above
   ~1.8e305 s, e.g. a timestamp with 10**303 hours) no longer parses
   fine and then crashes at write time with a raw traceback through

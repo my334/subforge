@@ -637,6 +637,13 @@ def validate_cues(
         raise ValueError("max_duration must be a finite number")
     if max_duration <= 0:
         raise ValueError("max_duration must be positive")
+    if min_duration > max_duration:
+        # Each limit passed its own check, but together they are
+        # nonsense: a cue between the two (4s at min 5 / max 3) was
+        # reported as both too_short and too_long at once, and no
+        # duration could ever satisfy both rules. Reject the pair up
+        # front, like the other nonsense limits above.
+        raise ValueError("min_duration must not exceed max_duration")
 
     issues: list[dict] = []
     previous: list[Cue] = []

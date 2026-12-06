@@ -217,6 +217,27 @@ class CliInputTests(unittest.TestCase):
         self.assertIn("not found", str(ctx.exception))
         self.assertIn("no-such-audio.wav", str(ctx.exception))
 
+    def test_transcribe_bad_output_extension_fails_before_model(self):
+        # The output format used to be checked only when writing the
+        # result, after the Whisper model had been loaded and the
+        # audio transcribed: a typo'd extension (out.xyz) cost a full
+        # transcription run before failing. It must fail up front —
+        # here the input exists, so the format error (not "not found"
+        # and not the faster-whisper install hint) proves the check
+        # ran before the import and model load.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            audio = Path(tmpdir) / "in.wav"
+            audio.write_bytes(b"fake audio")
+            args = Namespace(
+                input=audio,
+                output=Path(tmpdir) / "out.xyz",
+                model="small",
+                language="",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                cmd_transcribe(args)
+        self.assertIn("Output must end in", str(ctx.exception))
+
     def test_media_commands_reject_output_in_missing_directory(self):
         # An output path in a directory that does not exist used to be
         # handed straight to ffmpeg, which dumped its full startup
@@ -394,6 +415,9 @@ class CliInputTests(unittest.TestCase):
             ({"min_duration": 0.3, "max_duration": 0.0}, "must be positive"),
             ({"min_duration": float("nan"), "max_duration": 7.0}, "must be a finite number"),
             ({"min_duration": 0.3, "max_duration": float("inf")}, "must be a finite number"),
+            # The pair passes each check alone, but a cue between the
+            # two limits was reported as too short and too long at once.
+            ({"min_duration": 5.0, "max_duration": 3.0}, "must not exceed"),
         ):
             args = Namespace(
                 input=Path("examples/sample.srt"),
