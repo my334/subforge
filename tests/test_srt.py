@@ -598,6 +598,53 @@ class SubtitleTests(unittest.TestCase):
         self.assertEqual(len(commented), 1)
         self.assertEqual(commented[0].text, "Hi")
 
+    def test_parse_srt_recovers_cues_missing_blank_separator(self):
+        # A file missing the blank line between cues used to merge
+        # them: the second cue's index and timing lines became literal
+        # dialogue of the first cue ("2\n00:00:04,000 --> ..." shown
+        # on screen) and its timing was lost. Every timing line now
+        # starts a new cue, with the digit line before it read as
+        # that cue's index; multi-line dialogue and a trailing
+        # digit-only dialogue line survive, and a later cue with a
+        # bad timestamp is skipped without taking the good one down.
+        cues = parse_srt(
+            "1\n00:00:01,000 --> 00:00:03,000\nFirst line\nstill first\n"
+            "2\n00:00:04,000 --> 00:00:06,000\nSecond\n"
+        )
+        self.assertEqual(len(cues), 2)
+        self.assertEqual(cues[0].text, "First line\nstill first")
+        self.assertEqual(cues[0].index, 1)
+        self.assertEqual((cues[1].start, cues[1].end), (4.0, 6.0))
+        self.assertEqual(cues[1].text, "Second")
+        self.assertEqual(cues[1].index, 2)
+        no_index = parse_srt(
+            "00:00:01,000 --> 00:00:03,000\nFirst\n"
+            "00:00:04,000 --> 00:00:06,000\nSecond\n"
+        )
+        self.assertEqual([c.text for c in no_index], ["First", "Second"])
+        digit_dialogue = parse_srt("1\n00:00:01,000 --> 00:00:03,000\n42\n")
+        self.assertEqual(digit_dialogue[0].text, "42")
+        bad_second = parse_srt(
+            "1\n00:00:01,000 --> 00:00:03,000\nFirst\n"
+            "2\n00:75:00,000 --> 00:00:06,000\nBad\n"
+        )
+        self.assertEqual(len(bad_second), 1)
+        self.assertEqual(bad_second[0].text, "First")
+
+    def test_parse_vtt_recovers_cues_missing_blank_separator(self):
+        # Same missing-separator merge as SRT: the second cue's
+        # timing line became dialogue text of the first cue. WebVTT
+        # payloads may not contain "-->", so a timing-shaped line is
+        # always a cue start.
+        cues = parse_vtt(
+            "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nFirst\n"
+            "00:00:04.000 --> 00:00:06.000\nSecond\n"
+        )
+        self.assertEqual(len(cues), 2)
+        self.assertEqual(cues[0].text, "First")
+        self.assertEqual((cues[1].start, cues[1].end), (4.0, 6.0))
+        self.assertEqual(cues[1].text, "Second")
+
     def test_write_drops_blank_lines_inside_cue_text(self):
         # A blank line inside cue text used to terminate the cue block
         # on re-parse, silently dropping everything after it ("line2"

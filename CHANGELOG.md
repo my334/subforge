@@ -4,6 +4,13 @@ All notable changes to SubForge are documented here.
 
 ## Unreleased
 
+- **Parsing** fix: SRT / WebVTT cues missing the blank-line separator
+  are now recovered instead of merged. The one-cue-per-block parse
+  turned the next cue's index and timing lines into literal dialogue
+  of the previous cue (the timing line shown on screen) and lost its
+  timing entirely; every line matching the timing pattern now starts
+  a new cue, with the digit line before it read as that cue's index.
+  Well-formed files parse exactly as before.
 - **`validate`** fix: `--min-duration` greater than `--max-duration`
   is now rejected up front ("min-duration must not exceed
   max-duration"). Each limit passed its own check, but together no

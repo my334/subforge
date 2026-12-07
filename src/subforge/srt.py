@@ -159,42 +159,53 @@ def _parse_blocks(text: str) -> list[list[str]]:
 
 
 def parse_srt(text: str) -> list[Cue]:
-    """Parse SRT content into cues."""
+    """Parse SRT content into cues.
+
+    A block normally holds one cue, but a file missing the blank line
+    between cues puts several cues in one block. Every line matching
+    the timing pattern therefore starts a new cue: the old
+    one-cue-per-block parse turned the next cue's index and timing
+    lines into literal dialogue of the previous cue (the timing line
+    shown on screen) and lost its timing entirely. In a well-formed
+    file each block still yields exactly one cue.
+    """
 
     cues: list[Cue] = []
     for lines in _parse_blocks(text):
-        if not lines:
-            continue
-        timing_pos = None
-        for i, line in enumerate(lines):
-            if "-->" in line:
-                timing_pos = i
-                break
-        if timing_pos is None:
-            continue
-        match = _TIMING_RE.match(lines[timing_pos].strip())
-        if not match:
-            continue
-        index = None
-        if timing_pos > 0:
-            maybe_index = lines[0].strip()
-            if maybe_index.isdigit():
-                index = int(maybe_index)
-        try:
-            start = parse_timestamp(match.group("start"))
-            end = parse_timestamp(match.group("end"))
-        except ValueError:
-            # Skip a cue with an out-of-range timestamp, like any other
-            # malformed timing line, instead of aborting the whole parse.
-            continue
-        cues.append(
-            Cue(
-                start=start,
-                end=end,
-                text="\n".join(lines[timing_pos + 1 :]).strip(),
-                index=index,
+        timing_positions = [
+            i for i, line in enumerate(lines) if _TIMING_RE.match(line.strip())
+        ]
+        for k, pos in enumerate(timing_positions):
+            match = _TIMING_RE.match(lines[pos].strip())
+            index = None
+            if k == 0:
+                if pos > 0 and lines[0].strip().isdigit():
+                    index = int(lines[0].strip())
+            elif lines[pos - 1].strip().isdigit():
+                # The digit line right before a later timing line is
+                # that cue's index, not dialogue of the previous cue.
+                index = int(lines[pos - 1].strip())
+            if k + 1 < len(timing_positions):
+                nxt = timing_positions[k + 1]
+                text_end = nxt - 1 if lines[nxt - 1].strip().isdigit() else nxt
+            else:
+                text_end = len(lines)
+            try:
+                start = parse_timestamp(match.group("start"))
+                end = parse_timestamp(match.group("end"))
+            except ValueError:
+                # Skip a cue with an out-of-range timestamp, like any
+                # other malformed timing line, instead of aborting
+                # the whole parse.
+                continue
+            cues.append(
+                Cue(
+                    start=start,
+                    end=end,
+                    text="\n".join(lines[pos + 1 : text_end]).strip(),
+                    index=index,
+                )
             )
-        )
     return cues
 
 
@@ -202,7 +213,9 @@ def parse_vtt(text: str) -> list[Cue]:
     """Parse WebVTT content into cues.
 
     NOTE blocks and cue settings are ignored; cue identifiers are accepted
-    but not preserved because SRT has no equivalent field.
+    but not preserved because SRT has no equivalent field. Like the SRT
+    parser, a block holding several cues (blank-line separator missing)
+    yields one cue per timing line instead of merging them into one.
     """
 
     text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
@@ -226,30 +239,38 @@ def parse_vtt(text: str) -> list[Cue]:
         # used to be dropped along with its cue.
         if not lines or lines[0] == "NOTE" or lines[0].startswith(("NOTE ", "NOTE\t")):
             continue
-        timing_pos = None
-        for i, line in enumerate(lines):
-            if "-->" in line:
-                timing_pos = i
-                break
-        if timing_pos is None:
-            continue
-        match = _TIMING_RE.match(lines[timing_pos].strip())
-        if not match:
-            continue
-        try:
-            start = parse_timestamp(match.group("start"))
-            end = parse_timestamp(match.group("end"))
-        except ValueError:
-            # Skip a cue with an out-of-range timestamp, like any other
-            # malformed timing line, instead of aborting the whole parse.
-            continue
-        cues.append(
-            Cue(
-                start=start,
-                end=end,
-                text="\n".join(lines[timing_pos + 1 :]).strip(),
+        # One cue per timing line, like parse_srt: a missing blank-line
+        # separator used to merge the next cue into this one's text,
+        # timing line included. WebVTT payloads may not contain "-->"
+        # at all, so a line matching the full timing pattern is a cue
+        # start, never dialogue. A later cue's identifier line stays
+        # with the previous cue's text (it cannot be told apart from a
+        # payload line, and keeping it never loses dialogue).
+        timing_positions = [
+            i for i, line in enumerate(lines) if _TIMING_RE.match(line.strip())
+        ]
+        for k, pos in enumerate(timing_positions):
+            match = _TIMING_RE.match(lines[pos].strip())
+            text_end = (
+                timing_positions[k + 1]
+                if k + 1 < len(timing_positions)
+                else len(lines)
             )
-        )
+            try:
+                start = parse_timestamp(match.group("start"))
+                end = parse_timestamp(match.group("end"))
+            except ValueError:
+                # Skip a cue with an out-of-range timestamp, like any
+                # other malformed timing line, instead of aborting
+                # the whole parse.
+                continue
+            cues.append(
+                Cue(
+                    start=start,
+                    end=end,
+                    text="\n".join(lines[pos + 1 : text_end]).strip(),
+                )
+            )
     return cues
 
 
