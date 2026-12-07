@@ -474,6 +474,22 @@ class SubtitleTests(unittest.TestCase):
         repaired = clean_cues([Cue(start=0.0, end=0.0, text="hi")], min_duration=3600.0)
         self.assertEqual(repaired[0].end, 3600.0)
 
+    def test_validate_flags_negative_timings(self):
+        # A cue entirely before 0 has a positive duration (-5s to
+        # -1s is 4s), so it passed every check and only surfaced at
+        # write time as a manufactured zero-length cue. SRT/VTT
+        # cannot represent a negative time: report it as its own
+        # error, like the non-finite and unwritable cases.
+        for cue in (
+            Cue(start=-5.0, end=-1.0, text="Hello"),
+            Cue(start=-2.0, end=3.0, text="Hello"),
+        ):
+            issues = validate_cues([cue])
+            self.assertEqual(
+                [(i["level"], i["kind"]) for i in issues],
+                [("error", "negative_timing")],
+            )
+
     def test_validate_flags_unwritable_timings(self):
         # Finite but above ~1.8e305 s: the cue still cannot be
         # written out, so validate reports it as an error of its own

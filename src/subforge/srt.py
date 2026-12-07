@@ -647,8 +647,9 @@ def validate_cues(
 
     Each issue is a dict with ``cue`` (1-based position), ``level``
     ("error" or "warning"), ``kind`` and ``message``. A cue whose start
-    or end time is not a finite number, or is too large to write as a
-    timestamp, is an error: it cannot be written out at all. Line
+    or end time is not a finite number, is negative, or is too large
+    to write as a timestamp, is an error: it cannot be written out as
+    a usable cue. Line
     length and reading speed are measured on the visible dialogue
     (markup stripped, entities decoded), and a cue with no visible
     text is an empty-cue error.
@@ -709,6 +710,17 @@ def validate_cues(
             # same non-finite class the other core functions already
             # reject up front.
             add("error", "non_finite_timing", "start or end time is not a finite number")
+            continue
+        if cue.start < 0 or cue.end < 0:
+            # A negative timing (built directly; the parsers never
+            # produce one and shift_cues clamps or drops such cues)
+            # passed every check here — a -5s to -1s cue has a
+            # positive 4s duration — and only surfaced at write time,
+            # where format_timestamp clamps it to a manufactured
+            # zero-length 00:00:00,000 --> 00:00:00,000 cue. SRT/VTT
+            # cannot represent a time before 0, so name it here,
+            # like the non-finite and unwritable cases.
+            add("error", "negative_timing", "start or end time is negative")
             continue
         if not (_is_writable_timestamp(cue.start) and _is_writable_timestamp(cue.end)):
             # Finite but above ~1.8e305 s: format_timestamp overflows

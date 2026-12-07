@@ -4,6 +4,15 @@ All notable changes to SubForge are documented here.
 
 ## Unreleased
 
+- **`validate`** fix: a cue with a negative start or end time is now
+  reported as a `negative_timing` error. A cue entirely before 0
+  (-5s to -1s) has a positive 4s duration, so it passed every check
+  and only surfaced at write time, where the timestamp formatter
+  clamped it into a manufactured zero-length
+  `00:00:00,000 --> 00:00:00,000` cue. SRT/VTT cannot represent a
+  time before 0; `shift` already clamps or drops such cues, and
+  `validate` now names the problem like the non-finite and
+  unwritable timing cases.
 - **TXT export / `validate`** fix: plain-text output and the
   length-based quality checks now use the visible dialogue instead
   of the raw markup. Converting to `.txt` used to leak tags and
