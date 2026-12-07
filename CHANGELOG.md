@@ -4,6 +4,17 @@ All notable changes to SubForge are documented here.
 
 ## Unreleased
 
+- **TXT export / `validate`** fix: plain-text output and the
+  length-based quality checks now use the visible dialogue instead
+  of the raw markup. Converting to `.txt` used to leak tags and
+  entities verbatim ("Hello <i>world</i> &amp; friends"), and
+  `validate` counted them too ("<i>Hi</i>" measured 9 chars, so a
+  1s cue was flagged at 9 chars/s; a 40-char line in a font tag
+  measured 58). TXT now exports cleaned text like the ASS writer
+  already did, `validate` measures line length and reading speed
+  on the visible text, and a cue holding only markup counts as
+  empty — the same cue `clean` drops. Genuinely fast or long
+  visible text is still flagged.
 - **Parsing** fix: SRT / WebVTT cues missing the blank-line separator
   are now recovered instead of merged. The one-cue-per-block parse
   turned the next cue's index and timing lines into literal dialogue

@@ -305,7 +305,21 @@ def write_vtt(cues: Iterable[Cue]) -> str:
 
 
 def write_txt(cues: Iterable[Cue]) -> str:
-    lines = [cue.text.strip().replace("\n", " ") for cue in cues if cue.text.strip()]
+    """Write cues as plain text, one cue per line.
+
+    Plain text carries the visible dialogue only: markup that means
+    something in SRT/WebVTT ("<i>world</i>", "{\\an8}") and HTML
+    entities ("&amp;") used to leak into the .txt output verbatim,
+    so converting to plain text produced text full of tags. The ASS
+    writer already exports cleaned text for the same reason; a cue
+    with no visible text left is skipped, like clean drops it.
+    """
+
+    lines = []
+    for cue in cues:
+        text = clean_text(cue.text).replace("\n", " ")
+        if text:
+            lines.append(text)
     return "\n".join(lines) + ("\n" if lines else "")
 
 
@@ -634,7 +648,10 @@ def validate_cues(
     Each issue is a dict with ``cue`` (1-based position), ``level``
     ("error" or "warning"), ``kind`` and ``message``. A cue whose start
     or end time is not a finite number, or is too large to write as a
-    timestamp, is an error: it cannot be written out at all.
+    timestamp, is an error: it cannot be written out at all. Line
+    length and reading speed are measured on the visible dialogue
+    (markup stripped, entities decoded), and a cue with no visible
+    text is an empty-cue error.
     """
 
     if max_chars_per_line <= 0:
@@ -672,7 +689,14 @@ def validate_cues(
         def add(level: str, kind: str, message: str) -> None:
             issues.append({"cue": pos, "level": level, "kind": kind, "message": message})
 
-        if not cue.text.strip():
+        # Measure the visible dialogue, not the raw markup: tags and
+        # entities inflate every length-based check ("<i>Hi</i>" is 2
+        # visible chars but counted as 9, so a 1s cue was flagged at
+        # 9 chars/s), and a cue holding only markup has no dialogue
+        # at all. clean_text is the project's visible-text form (the
+        # ASS and TXT writers export it for the same reason).
+        visible = clean_text(cue.text)
+        if not visible:
             add("error", "empty", "cue has no text")
             continue
         if not (math.isfinite(cue.start) and math.isfinite(cue.end)):
@@ -712,11 +736,11 @@ def validate_cues(
             add("warning", "too_short", f"duration {cue.duration:.2f}s is below {min_duration}s")
         if cue.duration > max_duration:
             add("warning", "too_long", f"duration {cue.duration:.2f}s exceeds {max_duration}s")
-        for line in cue.text.splitlines():
+        for line in visible.splitlines():
             if len(line) > max_chars_per_line:
                 add("warning", "long_line", f"line has {len(line)} chars (limit {max_chars_per_line})")
                 break
-        chars = len(cue.text.replace("\n", ""))
+        chars = len(visible.replace("\n", ""))
         cps = chars / cue.duration if cue.duration > 0 else float("inf")
         if cps > max_cps:
             add("warning", "fast_cps", f"reading speed {cps:.1f} chars/s exceeds {max_cps}")

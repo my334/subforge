@@ -720,6 +720,48 @@ class SubtitleTests(unittest.TestCase):
         self.assertEqual(out, "Hello world\nBye\n")
         self.assertEqual(write_txt([]), "")
 
+    def test_write_txt_strips_markup_and_entities(self):
+        # Plain text must carry the visible dialogue only: tags and
+        # entities used to leak verbatim ("Hello <i>world</i> &amp;
+        # friends" in the .txt output). A cue left with no visible
+        # text is skipped, like clean drops it; literal text that
+        # merely looks tag-like survives (clean_text's rule).
+        out = write_txt(
+            [
+                Cue(start=1.0, end=2.0, text="Hello <i>world</i> &amp; friends"),
+                Cue(start=3.0, end=4.0, text=r"{\an8}line one<br>line two"),
+                Cue(start=5.0, end=6.0, text="<i></i>"),
+                Cue(start=7.0, end=8.0, text="score 5 < 10 > 3"),
+            ]
+        )
+        self.assertEqual(
+            out, "Hello world & friends\nline one line two\nscore 5 < 10 > 3\n"
+        )
+
+    def test_validate_measures_visible_text_not_markup(self):
+        # Reading speed and line length used to count raw markup:
+        # "<i>Hi</i>" measured 9 chars and a 1s cue was flagged at
+        # 9 chars/s, and a 40-char line wrapped in a font tag was
+        # flagged as 58 chars. Viewers read the visible dialogue, so
+        # the checks measure that — while genuinely fast or long
+        # visible text is still flagged, and a cue holding only
+        # markup counts as empty, like clean dropping it.
+        self.assertEqual(
+            validate_cues([Cue(start=0.0, end=1.0, text="<i>Hi</i>")], max_cps=5.0),
+            [],
+        )
+        font_line = '<font color="red">' + "x" * 40 + "</font>"
+        self.assertEqual(validate_cues([Cue(start=0.0, end=3.0, text=font_line)]), [])
+        fast = validate_cues([Cue(start=0.0, end=1.0, text="x" * 30)])
+        self.assertIn("fast_cps", {i["kind"] for i in fast})
+        long_line = validate_cues([Cue(start=0.0, end=3.0, text="x" * 50)])
+        self.assertIn("long_line", {i["kind"] for i in long_line})
+        for markup_only in ("<i></i>", r"{\an8}", "&nbsp;"):
+            issues = validate_cues([Cue(start=0.0, end=2.0, text=markup_only)])
+            self.assertEqual(
+                [(i["level"], i["kind"]) for i in issues], [("error", "empty")]
+            )
+
     def test_format_timestamp_rejects_non_finite_seconds(self):
         # The core functions reject non-finite numbers up front, but a
         # Cue can still carry one (built directly, or produced by
