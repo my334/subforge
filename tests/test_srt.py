@@ -490,6 +490,49 @@ class SubtitleTests(unittest.TestCase):
                 [("error", "negative_timing")],
             )
 
+    def test_clean_repairs_negative_timings(self):
+        # clean passed a negative timing through untouched, so its
+        # own output was a manufactured zero-length cue at write
+        # time that validate then flagged as negative_timing — clean
+        # producing a broken cue is the opposite of its job. A cue
+        # entirely before 0 is dropped and one straddling 0 is
+        # clamped to start at 0, like shift_cues already does; the
+        # cleaned output must validate clean of timing errors.
+        cleaned = clean_cues(
+            [
+                Cue(start=-5.0, end=-1.0, text="Before zero"),
+                Cue(start=-2.0, end=3.0, text="Straddling"),
+                Cue(start=4.0, end=6.0, text="Normal"),
+            ]
+        )
+        self.assertEqual(
+            [(c.start, c.end, c.text) for c in cleaned],
+            [(0.0, 3.0, "Straddling"), (4.0, 6.0, "Normal")],
+        )
+        self.assertNotIn(
+            "negative_timing", {i["kind"] for i in validate_cues(cleaned)}
+        )
+        self.assertIn("00:00:00,000 --> 00:00:03,000", write_srt(cleaned))
+
+    def test_scale_and_split_reject_negative_timings(self):
+        # A negative timing cannot be written out (the formatter
+        # clamps it to a manufactured zero-length cue): scaling kept
+        # it negative and splitting manufactured negative pieces,
+        # so both transforms passed a broken cue through to crash
+        # or clamp at write time. Reject it up front, like the
+        # non-finite case — while shift, the transform that
+        # legitimately moves cues across 0, still accepts and
+        # repairs such a cue.
+        neg = [Cue(start=-5.0, end=-1.0, text="Hello world")]
+        straddle = [Cue(start=-2.0, end=3.0, text="Hello world")]
+        for cues in (neg, straddle):
+            with self.assertRaisesRegex(ValueError, "negative"):
+                scale_cues(cues, 2.0)
+            with self.assertRaisesRegex(ValueError, "negative"):
+                split_cues(cues, max_chars=0, max_duration=5.0)
+        shifted = shift_cues(neg, 10.0)
+        self.assertEqual((shifted[0].start, shifted[0].end), (5.0, 9.0))
+
     def test_validate_flags_unwritable_timings(self):
         # Finite but above ~1.8e305 s: the cue still cannot be
         # written out, so validate reports it as an error of its own

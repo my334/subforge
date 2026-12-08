@@ -4,6 +4,19 @@ All notable changes to SubForge are documented here.
 
 ## Unreleased
 
+- **`clean` / `fps` / `split`** fix: negative cue timings are no
+  longer passed through to be clamped into manufactured zero-length
+  cues at write time. `clean` now repairs them — a cue entirely
+  before 0 is dropped and one straddling 0 starts at 0, like
+  `shift` already did — so `clean`'s own output no longer fails
+  `validate` with `negative_timing`; `fps` (scale) and `split`
+  reject a negative timing up front, like the non-finite case.
+  `shift` still accepts such cues and repairs them by moving them.
+- **`info`** fix: `average_chars_per_cue` now counts the visible
+  dialogue instead of the raw markup ("<i>Hi</i>" is 2 chars, not
+  9), matching `validate` and the TXT writer; a file whose cues are
+  all inverted now reports `duration_seconds: 0.0` instead of a
+  negative span.
 - **`validate`** fix: a cue with a negative start or end time is now
   reported as a `negative_timing` error. A cue entirely before 0
   (-5s to -1s) has a positive 4s duration, so it passed every check

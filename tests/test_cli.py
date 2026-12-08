@@ -665,6 +665,31 @@ class CliInputTests(unittest.TestCase):
                 self.assertEqual(cmd_info(args), 0)
         self.assertEqual(buf.getvalue().strip(), "No cues found")
 
+    def test_info_counts_visible_chars_and_non_negative_duration(self):
+        # info counted raw markup ("<i>Hi</i>" as 9 chars) while
+        # validate and the TXT writer measure the visible dialogue,
+        # so the average was inflated by tags and entities; and a
+        # file whose cues are all inverted reported a negative
+        # duration_seconds. Both now match the visible-text rule
+        # and report a 0 span instead of a negative one.
+        cues = [
+            Cue(start=0.0, end=2.0, text="<i>Hi</i>"),
+            Cue(start=2.0, end=4.0, text="Tom &amp; Jerry"),
+        ]
+        args = Namespace(input=Path("x.srt"), json=True)
+        with patch("subforge.cli._read_cues", return_value=cues):
+            buf = io.StringIO()
+            with patch("sys.stdout", buf):
+                self.assertEqual(cmd_info(args), 0)
+        data = json.loads(buf.getvalue())
+        self.assertEqual(data["average_chars_per_cue"], 6.5)  # 2 + 11 visible
+        inverted = [Cue(start=5.0, end=3.0, text="x")]
+        with patch("subforge.cli._read_cues", return_value=inverted):
+            buf = io.StringIO()
+            with patch("sys.stdout", buf):
+                self.assertEqual(cmd_info(args), 0)
+        self.assertEqual(json.loads(buf.getvalue())["duration_seconds"], 0.0)
+
     def test_info_uses_full_time_span_for_unsorted_cues(self):
         # Cues out of chronological order: the first cue must not be
         # assumed to be the earliest.

@@ -14,6 +14,7 @@ import tempfile
 from .srt import (
     Cue,
     clean_cues,
+    clean_text,
     parse_srt,
     parse_vtt,
     scale_cues,
@@ -183,7 +184,13 @@ def cmd_info(args: argparse.Namespace) -> int:
         else:
             print("No cues found")
         return 0
-    total_chars = sum(len(cue.text.replace("\n", "")) for cue in cues)
+    # Count the visible dialogue, not the raw markup, like validate
+    # and the TXT writer already do: "<i>Hi</i>" is 2 chars a viewer
+    # reads, not 9, so the average used to be inflated by tags and
+    # entities.
+    total_chars = sum(
+        len(clean_text(cue.text).replace("\n", "")) for cue in cues
+    )
     # Use the full span, not the first cue: input cues are not guaranteed to
     # be in chronological order.
     starts_at = min(cue.start for cue in cues)
@@ -192,7 +199,9 @@ def cmd_info(args: argparse.Namespace) -> int:
         "cues": len(cues),
         "starts_at": round(starts_at, 3),
         "ends_at": round(ends_at, 3),
-        "duration_seconds": round(ends_at - starts_at, 3),
+        # A file whose cues are all inverted (end before start) has
+        # no positive span; report 0 instead of a negative duration.
+        "duration_seconds": round(max(0.0, ends_at - starts_at), 3),
         "average_chars_per_cue": round(total_chars / len(cues), 2),
     }
     if args.json:

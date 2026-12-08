@@ -416,10 +416,22 @@ def clean_cues(cues: Iterable[Cue], *, fix_overlaps: bool = True, min_duration: 
             # so the cleaned cue only crashed at write time. Reject
             # it here, like the non-finite case above.
             raise ValueError("cue timings are too large to write as timestamps")
+        if cue.end < 0:
+            # A cue entirely before 0 cannot be represented in
+            # SRT/VTT: it used to pass through here and only surface
+            # at write time, where format_timestamp clamped it into
+            # a manufactured zero-length cue that validate then
+            # flagged — clean producing a broken cue is the opposite
+            # of its job. Drop it, like shift_cues drops cues that
+            # end before 0; a cue straddling 0 (or ending exactly
+            # at 0) is clamped to start at 0 below and repaired by
+            # the min_duration rule, also like shift_cues.
+            continue
+        start = max(0.0, cue.start)
         end = cue.end
-        if end <= cue.start:
-            end = cue.start + min_duration
-        cleaned.append(replace(cue, text=text, end=end))
+        if end <= start:
+            end = start + min_duration
+        cleaned.append(replace(cue, text=text, start=start, end=end))
 
     cleaned.sort(key=lambda c: (c.start, c.end))
     if fix_overlaps:
@@ -460,6 +472,15 @@ def scale_cues(cues: Iterable[Cue], factor: float) -> list[Cue]:
             # Same non-finite-input case as shift_cues: name the
             # actual problem instead of a misleading overflow report.
             raise ValueError("cue timings must be finite numbers")
+        if cue.start < 0 or cue.end < 0:
+            # A negative timing cannot be written out (the formatter
+            # clamps it to a manufactured zero-length cue), and a
+            # positive factor keeps it negative, so scaling would
+            # only pass the broken cue through. Reject it up front,
+            # like the non-finite case; shift_cues is the transform
+            # that legitimately moves cues across 0, and it already
+            # clamps or drops them.
+            raise ValueError("cue timings must not be negative")
         start = cue.start * factor
         end = cue.end * factor
         if not (math.isfinite(start) and math.isfinite(end)):
@@ -593,6 +614,13 @@ def split_cues(
             # crash at write time; reject it up front, like
             # clean_cues does.
             raise ValueError("cue timings must be finite numbers")
+        if cue.start < 0 or cue.end < 0:
+            # A negative timing cannot be written out (the formatter
+            # clamps it to a manufactured zero-length cue), and the
+            # pieces would inherit it, so splitting only manufactures
+            # more broken cues. Reject it up front, like the
+            # non-finite case above.
+            raise ValueError("cue timings must not be negative")
         if not (_is_writable_timestamp(cue.start) and _is_writable_timestamp(cue.end)):
             # Finite but above ~1.8e305 s: the pieces would inherit
             # timings format_timestamp cannot write.
