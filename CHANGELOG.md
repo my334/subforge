@@ -4,6 +4,16 @@ All notable changes to SubForge are documented here.
 
 ## Unreleased
 
+- **`split`** fix: cue length is now measured on the visible dialogue
+  (markup stripped, entities decoded), like `validate` and `info`,
+  and the pieces are cut from the visible text. Split used to measure
+  the raw markup, so a 40-char line wrapped in a `<font>` tag
+  measured 65 chars and was split even though `validate` passes it —
+  and the raw cut could slice through the tag itself
+  (`<font color="red">wo` + `rd ...`), leaving pieces with half a
+  tag pair. A cue that needs no split still passes through with its
+  markup untouched; a cue holding only markup has no dialogue to
+  split and passes through for `validate` / `clean` to report.
 - **`clean` / `fps` / `split`** fix: negative cue timings are no
   longer passed through to be clamped into manufactured zero-length
   cues at write time. `clean` now repairs them — a cue entirely

@@ -207,6 +207,51 @@ class SubtitleTests(unittest.TestCase):
                 cue.text.replace(" ", ""),
             )
 
+    def test_split_measures_visible_text_not_markup(self):
+        # split used to measure and cut the raw markup: a 40-char line
+        # wrapped in a <font> tag measured 65 raw chars, so it was
+        # split even though validate (which measures the visible
+        # dialogue) passes it, and the raw cut sliced through the tag
+        # and the first word ("<font color=\"red\">wo" + "rd ..."),
+        # leaving pieces with half a tag pair. Length is now the
+        # visible text, like validate/info, and pieces are cut from
+        # it; a cue that needs no split keeps its markup untouched.
+        font_line = '<font color="red">' + "x" * 40 + "</font>"
+        cue = Cue(start=0.0, end=3.0, text=font_line)
+        self.assertEqual(split_cues([cue], max_chars=42, max_duration=0), [cue])
+        entity_line = Cue(
+            start=0.0, end=3.0, text="Tom &amp; Jerry &amp; friends &amp; family time"
+        )
+        self.assertEqual(
+            split_cues([entity_line], max_chars=42, max_duration=0), [entity_line]
+        )
+        tagged = Cue(
+            start=0.0,
+            end=10.0,
+            text='<font color="red">word word word word word word word word</font>',
+        )
+        pieces = split_cues([tagged], max_chars=20, max_duration=0)
+        self.assertGreaterEqual(len(pieces), 2)
+        for piece in pieces:
+            self.assertLessEqual(len(piece.text), 20)
+            self.assertNotIn("<font", piece.text)
+            self.assertNotIn("</font>", piece.text)
+        self.assertEqual(
+            " ".join(p.text for p in pieces), clean_text(tagged.text)
+        )
+        self.assertEqual(pieces[0].start, 0.0)
+        self.assertEqual(pieces[-1].end, 10.0)
+        for prev, cur in zip(pieces, pieces[1:]):
+            self.assertAlmostEqual(prev.end, cur.start, places=6)
+        # A cue holding only markup has no dialogue to split, however
+        # long it stays on screen; it passes through for validate /
+        # clean to report, like a non-positive-duration cue.
+        markup_only = Cue(start=0.0, end=20.0, text="<i></i>")
+        self.assertEqual(
+            split_cues([markup_only], max_chars=42, max_duration=5.0),
+            [markup_only],
+        )
+
     def test_split_cjk_text_without_spaces(self):
         cue = Cue(start=0.0, end=6.0, text="这是一个没有空格的长句子用来测试中文断句功能是否正常工作")
         pieces = split_cues([cue], max_chars=10, max_duration=0)

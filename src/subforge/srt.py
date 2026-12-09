@@ -588,7 +588,12 @@ def split_cues(
     duration exceeds ``max_duration`` seconds (when > 0). A ``max_chars``
     of 0 disables the character rule so the duration rule works on its own.
     The original time span is divided between the pieces in proportion to
-    their text length. A cue with no usable time span (end <= start) is
+    their text length. Length is measured on the visible dialogue (markup
+    stripped, entities decoded), like ``validate``: a 40-char line wrapped
+    in a ``<font>`` tag is not over-long, and the pieces are cut from the
+    visible text so a cut can never slice through a tag or leave a piece
+    carrying half a tag pair. A cue that needs no split passes through
+    untouched, markup included. A cue with no usable time span (end <= start) is
     left untouched: splitting it would manufacture pieces with zero or
     backwards timings, which ``validate`` would then have to flag.
     A negative limit is rejected: 0 disables a rule, so a negative value
@@ -625,7 +630,17 @@ def split_cues(
             # Finite but above ~1.8e305 s: the pieces would inherit
             # timings format_timestamp cannot write.
             raise ValueError("cue timings are too large to write as timestamps")
-        flat_len = len(" ".join(cue.text.split()))
+        # Measure and cut the visible dialogue, not the raw markup,
+        # like validate and info already do: "<font color=\"red\">"
+        # plus 40 visible chars measured 65 raw, so a line validate
+        # passes was split anyway, and the raw cut could slice
+        # through the tag itself ("<font color=\"red\">wo" + "rd
+        # ...") or leave a piece with half a tag pair. A cue that
+        # needs no split still passes through below with its markup
+        # untouched; only the pieces are visible text, which is
+        # what a viewer reads and what the timing split is based on.
+        visible = clean_text(cue.text)
+        flat_len = len(" ".join(visible.split()))
         parts = 1
         if max_chars > 0 and flat_len > max_chars:
             parts = max(parts, -(-flat_len // max_chars))
@@ -646,7 +661,7 @@ def split_cues(
         if parts <= 1 or cue.duration <= 0:
             result.append(cue)
             continue
-        chunks = _split_text_chunks(cue.text, parts, max_chars)
+        chunks = _split_text_chunks(visible, parts, max_chars)
         if len(chunks) <= 1:
             result.append(cue)
             continue
