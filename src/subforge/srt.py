@@ -80,14 +80,20 @@ def parse_timestamp(value: str) -> float:
     match = _TIME_RE.fullmatch(value.strip())
     if not match:
         raise ValueError(f"Invalid timestamp: {value!r}")
-    hours = int(match.group("h")) if match.group("h") is not None else 0
-    minutes = int(match.group("m"))
-    seconds = int(match.group("s"))
-    ms_text = match.group("ms")
-    if len(ms_text) <= 3:
-        millis = int(ms_text) * 10 ** (3 - len(ms_text))
-    else:
-        millis = round(int(ms_text) / 10 ** (len(ms_text) - 3))
+    try:
+        hours = int(match.group("h")) if match.group("h") is not None else 0
+        minutes = int(match.group("m"))
+        seconds = int(match.group("s"))
+        ms_text = match.group("ms")
+        if len(ms_text) <= 3:
+            millis = int(ms_text) * 10 ** (3 - len(ms_text))
+        else:
+            millis = round(int(ms_text) / 10 ** (len(ms_text) - 3))
+    except ValueError:
+        # An hour or fraction field with more than 4300 digits trips
+        # int()'s string-conversion limit: report it like any other
+        # invalid timestamp instead of leaking that message.
+        raise ValueError(f"Invalid timestamp: {value!r}") from None
     if minutes >= 60 or seconds >= 60:
         # Without this, "00:75:00,000" would silently parse as 4500s.
         raise ValueError(f"Invalid timestamp: {value!r}")
@@ -158,6 +164,28 @@ def _parse_blocks(text: str) -> list[list[str]]:
     return [block.splitlines() for block in re.split(r"\n\s*\n", text) if block.strip()]
 
 
+def _cue_index(line: str) -> int | None:
+    """Parse an SRT cue-index line, or return None if it is not one.
+
+    ``str.isdigit`` is the wrong test for an index line: it also
+    accepts characters int() rejects, such as superscript digits
+    ("²"), so a file holding one crashed the whole parse with a raw
+    ValueError. ``isdecimal`` matches exactly the digits int()
+    accepts, non-ASCII decimal digits included. An index line with
+    thousands of digits is still an index line, but int() refuses it
+    (the 4300-digit conversion limit); its value is unusable, so
+    report None instead of crashing — writers renumber cues anyway.
+    """
+
+    text = line.strip()
+    if not text.isdecimal():
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
 def parse_srt(text: str) -> list[Cue]:
     """Parse SRT content into cues.
 
@@ -179,15 +207,15 @@ def parse_srt(text: str) -> list[Cue]:
             match = _TIMING_RE.match(lines[pos].strip())
             index = None
             if k == 0:
-                if pos > 0 and lines[0].strip().isdigit():
-                    index = int(lines[0].strip())
-            elif lines[pos - 1].strip().isdigit():
+                if pos > 0:
+                    index = _cue_index(lines[0])
+            elif lines[pos - 1].strip().isdecimal():
                 # The digit line right before a later timing line is
                 # that cue's index, not dialogue of the previous cue.
-                index = int(lines[pos - 1].strip())
+                index = _cue_index(lines[pos - 1])
             if k + 1 < len(timing_positions):
                 nxt = timing_positions[k + 1]
-                text_end = nxt - 1 if lines[nxt - 1].strip().isdigit() else nxt
+                text_end = nxt - 1 if lines[nxt - 1].strip().isdecimal() else nxt
             else:
                 text_end = len(lines)
             try:

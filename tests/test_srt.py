@@ -735,6 +735,53 @@ class SubtitleTests(unittest.TestCase):
         self.assertEqual(len(bad_second), 1)
         self.assertEqual(bad_second[0].text, "First")
 
+    def test_parse_srt_tolerates_non_decimal_digit_lines(self):
+        # Index lines were detected with str.isdigit, which also
+        # accepts characters int() rejects (superscript digits such
+        # as "²"): such a line — as an index, or as dialogue right
+        # before the next cue in a file missing the blank-line
+        # separator — crashed the whole parse with a raw ValueError.
+        # An index line with thousands of digits crashed it too
+        # (int()'s 4300-digit conversion limit). Neither may take the
+        # parse down: a superscript line is dialogue, a huge digit
+        # line is an index with an unusable value, and ordinary
+        # non-ASCII decimal digits still parse as an index.
+        cues = parse_srt("²\n00:00:01,000 --> 00:00:02,000\nHello\n")
+        self.assertEqual(len(cues), 1)
+        self.assertEqual(cues[0].text, "Hello")
+        self.assertIsNone(cues[0].index)
+        dialogue = parse_srt(
+            "1\n00:00:01,000 --> 00:00:02,000\n²\n"
+            "00:00:03,000 --> 00:00:04,000\nWorld\n"
+        )
+        self.assertEqual([c.text for c in dialogue], ["²", "World"])
+        huge = parse_srt(
+            "1\n00:00:01,000 --> 00:00:02,000\nFirst\n"
+            + "9" * 5000
+            + "\n00:00:03,000 --> 00:00:04,000\nSecond\n"
+        )
+        self.assertEqual([c.text for c in huge], ["First", "Second"])
+        self.assertIsNone(huge[1].index)
+        arabic = parse_srt("١٢٣\n00:00:01,000 --> 00:00:02,000\nHello\n")
+        self.assertEqual(arabic[0].index, 123)
+
+    def test_parse_timestamp_rejects_digit_limit_hour_counts(self):
+        # An hour field beyond int()'s 4300-digit conversion limit
+        # raised that limit's own ValueError instead of the usual
+        # "Invalid timestamp" one; the parsers skipped the cue either
+        # way, but direct callers got a message about a Python
+        # implementation detail. Report it like any other invalid
+        # timestamp.
+        absurd = "9" * 5000 + ":00:00,000"
+        with self.assertRaises(ValueError) as caught:
+            parse_timestamp(absurd)
+        self.assertIn("Invalid timestamp", str(caught.exception))
+        cues = parse_srt(
+            "1\n" + absurd + " --> " + absurd + "\nBad cue\n\n"
+            "2\n00:00:06,000 --> 00:00:08,000\nGood cue\n"
+        )
+        self.assertEqual([c.text for c in cues], ["Good cue"])
+
     def test_parse_vtt_recovers_cues_missing_blank_separator(self):
         # Same missing-separator merge as SRT: the second cue's
         # timing line became dialogue text of the first cue. WebVTT
