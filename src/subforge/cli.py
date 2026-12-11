@@ -334,8 +334,31 @@ def _require_writable_output(path: Path) -> None:
         )
 
 
+def _require_distinct_output(output: Path, *inputs: Path) -> None:
+    # The subtitle commands read the whole input before writing, so
+    # in-place editing (convert in.srt in.srt) is safe there. The
+    # media commands cannot edit in place: an output path naming an
+    # input file used to reach ffmpeg, which dumped its startup
+    # banner and ended with a cryptic "Command failed with exit code
+    # 234" (or, for transcribe, would only overwrite the input after
+    # the model had run). Reject it up front, like the other bad-path
+    # checks. Resolved paths are compared so "./subs.srt" and a
+    # symlinked spelling still count as the same file; samefile
+    # covers hardlinks when the output already exists.
+    for inp in inputs:
+        same = output.resolve() == inp.resolve()
+        if not same and output.exists() and inp.exists():
+            same = output.samefile(inp)
+        if same:
+            raise SystemExit(
+                f"Error: output file {output} is the same file as "
+                f"input file {inp}; choose a different output path"
+            )
+
+
 def cmd_extract_audio(args: argparse.Namespace) -> int:
     _require_input_file(args.input)
+    _require_distinct_output(args.output, args.input)
     _require_writable_output(args.output)
     ffmpeg = _require_ffmpeg()
     cmd = [
@@ -356,7 +379,6 @@ def cmd_extract_audio(args: argparse.Namespace) -> int:
 
 
 def cmd_burn(args: argparse.Namespace) -> int:
-    ffmpeg = _require_ffmpeg()
     subtitles = args.subtitles
     if not subtitles.is_file():
         raise SystemExit(f"Error: subtitle file not found: {subtitles}")
@@ -372,7 +394,9 @@ def cmd_burn(args: argparse.Namespace) -> int:
             f"(.srt, .vtt, .ass, or .ssa), not {subtitles}"
         )
     _require_input_file(args.input)
+    _require_distinct_output(args.output, args.input, subtitles)
     _require_writable_output(args.output)
+    ffmpeg = _require_ffmpeg()
     # Stage the subtitles under a safe temporary name instead of embedding
     # the user's path in the filter graph: ffmpeg's filter parser mangles
     # quotes and colons in filenames (a path like "it's: tricky.srt" used
@@ -406,6 +430,7 @@ def cmd_burn(args: argparse.Namespace) -> int:
 
 def cmd_transcribe(args: argparse.Namespace) -> int:
     _require_input_file(args.input)
+    _require_distinct_output(args.output, args.input)
     _require_writable_output(args.output)
     # The output format used to be checked only in _write_cues, after
     # the model had been loaded and the audio transcribed: a typo'd
@@ -441,7 +466,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="subforge", description="Video subtitle toolkit")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p = sub.add_parser("convert", help="Convert between SRT, VTT and TXT")
+    p = sub.add_parser("convert", help="Convert between SRT, VTT and TXT; export ASS (write-only)")
     p.add_argument("input", type=Path)
     p.add_argument("output", type=Path)
     p.set_defaults(func=cmd_convert)
@@ -495,7 +520,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("burn", help="Burn subtitles into a video with ffmpeg")
     p.add_argument("input", type=Path, help="Input video")
-    p.add_argument("subtitles", type=Path, help="SRT/VTT subtitle file")
+    p.add_argument("subtitles", type=Path, help="SRT/VTT/ASS/SSA subtitle file")
     p.add_argument("output", type=Path, help="Output video")
     p.set_defaults(func=cmd_burn)
 

@@ -9,6 +9,7 @@ from unittest.mock import patch
 from subforge.cli import (
     _read_cues,
     _write_cues,
+    build_parser,
     cmd_burn,
     cmd_clean,
     cmd_convert,
@@ -19,6 +20,7 @@ from subforge.cli import (
     cmd_split,
     cmd_transcribe,
     cmd_validate,
+    main,
 )
 from subforge.srt import Cue
 
@@ -304,6 +306,94 @@ class CliInputTests(unittest.TestCase):
                     cmd_extract_audio(args)
             self.assertIn("cannot write output file", str(ctx.exception))
             fake_run.assert_not_called()
+
+    def test_media_commands_reject_output_same_as_input(self):
+        # An output path naming the input file used to reach ffmpeg,
+        # which dumped its startup banner and ended with a cryptic
+        # "Command failed with exit code 234" — the media commands
+        # cannot edit in place, so the mistake must be reported up
+        # front and ffmpeg must never be invoked. (The subtitle
+        # commands read fully before writing, so in-place editing
+        # stays allowed there.)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            video = Path(tmpdir) / "in.mp4"
+            video.write_bytes(b"fake video")
+            subtitles = Path(tmpdir) / "subs.srt"
+            subtitles.write_text("1\n00:00:00,000 --> 00:00:01,000\nHi\n")
+            cases = [
+                (
+                    cmd_extract_audio,
+                    Namespace(input=video, output=video),
+                ),
+                (
+                    cmd_burn,
+                    Namespace(input=video, subtitles=subtitles, output=video),
+                ),
+                (
+                    cmd_burn,
+                    Namespace(input=video, subtitles=subtitles, output=subtitles),
+                ),
+            ]
+            for func, args in cases:
+                with (
+                    patch("subforge.cli._require_ffmpeg", return_value="ffmpeg"),
+                    patch("subforge.cli.subprocess.run") as fake_run,
+                ):
+                    with self.assertRaises(SystemExit) as ctx:
+                        func(args)
+                self.assertIn("same file as input file", str(ctx.exception))
+                fake_run.assert_not_called()
+            # Nothing was overwritten.
+            self.assertEqual(video.read_bytes(), b"fake video")
+            self.assertIn("Hi", subtitles.read_text())
+
+    def test_media_command_rejects_symlinked_output_same_as_input(self):
+        # The same file under a different spelling (a symlink here)
+        # is still the same file: comparing raw path strings would
+        # miss it and hand the overwrite to ffmpeg.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            video = Path(tmpdir) / "in.mp4"
+            video.write_bytes(b"fake video")
+            link = Path(tmpdir) / "link.mp4"
+            link.symlink_to(video)
+            args = Namespace(input=video, output=link)
+            with (
+                patch("subforge.cli._require_ffmpeg", return_value="ffmpeg"),
+                patch("subforge.cli.subprocess.run") as fake_run,
+            ):
+                with self.assertRaises(SystemExit) as ctx:
+                    cmd_extract_audio(args)
+            self.assertIn("same file as input file", str(ctx.exception))
+            fake_run.assert_not_called()
+
+    def test_transcribe_output_same_as_input_fails_before_model(self):
+        # Transcribe writes its result only after the model has run,
+        # so an output path naming the input would destroy the input
+        # at the very end. It must fail up front — the same-file
+        # message (not the faster-whisper install hint) proves the
+        # check ran before the import and model load.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            audio = Path(tmpdir) / "talk.srt"
+            audio.write_bytes(b"fake audio")
+            args = Namespace(
+                input=audio,
+                output=audio,
+                model="small",
+                language="",
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                cmd_transcribe(args)
+        self.assertIn("same file as input file", str(ctx.exception))
+
+    def test_help_mentions_ass_where_supported(self):
+        # convert can export .ass and burn accepts .ass/.ssa
+        # subtitles, but their help texts still described the older
+        # SRT/VTT/TXT-only surface.
+        self.assertIn("export ASS", build_parser().format_help())
+        with patch("sys.stdout", io.StringIO()) as out:
+            with self.assertRaises(SystemExit):
+                main(["burn", "--help"])
+        self.assertIn("SRT/VTT/ASS/SSA", out.getvalue())
 
     def test_clean_negative_min_duration_gives_clear_error(self):        # clean --min-duration -1 used to run and write a cue whose end
         # was before its start; it must fail up front with a usable
