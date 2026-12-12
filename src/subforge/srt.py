@@ -29,7 +29,10 @@ _TIMING_RE = re.compile(
 _TAG_RE = re.compile(
     r"</?[A-Za-z][^>]*>|<(?:\d+:)?\d{2}:\d{2}[,.]\d+>|\{\\[^}]+\}"
 )
-_BR_RE = re.compile(r"<br\b[^>]*>", re.IGNORECASE)
+_BLOCK_TAG_RE = re.compile(
+    r"</?(?:br|p|div|li|ul|ol|tr|table|blockquote|h[1-6]|hr|pre|section|article)\b[^>]*>",
+    re.IGNORECASE,
+)
 _CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u309f\u30a0-\u30ff]")
 # CJK ideographs and Japanese kana: scripts written without spaces
 # between words, where each character is a word-sized unit and a
@@ -399,9 +402,13 @@ def clean_text(text: str) -> str:
     to delete: removing it joined the words around it ("line
     one<br>line two" became "line oneline two"), so it is turned into
     a newline first, like the real line breaks already in the text.
+    Block-level tags ("<p>", "<div>", "<li>", ...) are line breaks for
+    the same reason: "<p>line one</p><p>line two</p>" from an HTML-ish
+    export used to clean to the single glued line "line oneline two".
+    Inline tags ("<i>", "<font>", "<v ...>") still just disappear.
     """
 
-    text = _BR_RE.sub("\n", text)
+    text = _BLOCK_TAG_RE.sub("\n", text)
     text = _TAG_RE.sub("", text)
     text = html.unescape(text)
     lines = [" ".join(line.split()) for line in text.splitlines()]

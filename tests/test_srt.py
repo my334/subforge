@@ -129,6 +129,25 @@ class SubtitleTests(unittest.TestCase):
         self.assertEqual(clean_text("line one<BR />line two"), "line one\nline two")
         self.assertEqual(clean_text("a&lt;br&gt;b"), "a<br>b")
 
+    def test_clean_turns_block_tags_into_line_breaks(self):
+        # Block-level tags in HTML-ish exports separate lines just
+        # like "<br>": deleting them glued the lines together
+        # ("<p>line one</p><p>line two</p>" became "line oneline
+        # two"). They become line breaks instead; inline tags and
+        # escaped block tags are unaffected.
+        self.assertEqual(
+            clean_text("<p>line one</p><p>line two</p>"), "line one\nline two"
+        )
+        self.assertEqual(
+            clean_text("line one<div>line two</div>"), "line one\nline two"
+        )
+        self.assertEqual(
+            clean_text("<ul><li>one</li><li>two</li></ul>"), "one\ntwo"
+        )
+        self.assertEqual(clean_text("<P CLASS=\"x\">Hi</P>there"), "Hi\nthere")
+        self.assertEqual(clean_text("a <i>styled</i> word"), "a styled word")
+        self.assertEqual(clean_text("a&lt;p&gt;b"), "a<p>b")
+
     def test_clean_rejects_non_finite_cue_timings(self):
         # A cue built directly with a NaN/inf timing used to poison
         # the sort and overlap repair: every NaN comparison is False,
