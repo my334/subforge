@@ -41,23 +41,43 @@ def _require_finite(value: float, name: str) -> None:
         raise SystemExit(f"{name} must be a finite number")
 
 
-def _read_cues(path: Path) -> list[Cue]:
-    suffix = path.suffix.lower()
+def _decode_subtitle_bytes(data: bytes, path: Path) -> str:
+    # Windows Notepad's default "Unicode" save is UTF-16LE with a BOM,
+    # and such files used to be rejected as "not valid UTF-8" with a
+    # GBK conversion hint that did not fit them at all. A leading BOM
+    # names the encoding unambiguously (UTF-8, UTF-16 or UTF-32, the
+    # 4-byte UTF-32 marks checked before the 2-byte UTF-16 ones they
+    # start with), so decode by it; anything else is tried as UTF-8,
+    # like before. A file whose BOM promises UTF-16/32 but is then
+    # truncated still fails with a clear message naming that encoding.
+    if data.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+        encoding, label = "utf-32", "UTF-32"
+    elif data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        encoding, label = "utf-16", "UTF-16"
+    else:
+        encoding, label = "utf-8-sig", "UTF-8"
     try:
-        text = path.read_text(encoding="utf-8-sig")
-    except FileNotFoundError:
-        raise SystemExit(f"Error: input file not found: {path}") from None
+        return data.decode(encoding)
     except UnicodeDecodeError:
         # A GBK/Windows-1252 encoded subtitle (still common for Chinese
         # subtitles) used to crash with a raw traceback instead of a
         # usable message, like the other unreadable-input cases.
         raise SystemExit(
-            f"Error: input file is not valid UTF-8: {path} "
+            f"Error: input file is not valid {label}: {path} "
             "(convert it to UTF-8 first, e.g. with iconv -f GBK -t UTF-8)"
         ) from None
+
+
+def _read_cues(path: Path) -> list[Cue]:
+    suffix = path.suffix.lower()
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        raise SystemExit(f"Error: input file not found: {path}") from None
     except OSError as exc:
         detail = exc.strerror or str(exc)
         raise SystemExit(f"Error: cannot read input file {path}: {detail}") from None
+    text = _decode_subtitle_bytes(data, path)
     if suffix in {".ass", ".ssa"}:
         # .ssa is the older sibling of .ass: same family, also export-only
         # for now. Without this it fell through to the SRT parser and

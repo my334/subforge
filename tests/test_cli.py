@@ -48,6 +48,35 @@ class CliInputTests(unittest.TestCase):
         self.assertIn("not valid UTF-8", message)
         self.assertIn("gbk.srt", message)
 
+    def test_utf16_and_utf32_inputs_are_decoded_by_bom(self):
+        # Windows Notepad's default "Unicode" save is UTF-16LE with a
+        # BOM; such files used to be rejected as "not valid UTF-8"
+        # with a GBK hint that did not fit them. A leading BOM names
+        # the encoding, so UTF-16/32 files (either byte order) now
+        # decode and parse, while a truncated UTF-16 file still
+        # fails clearly, naming the encoding its BOM promised.
+        srt = "1\n00:00:01,000 --> 00:00:03,000\n你好世界\n"
+        encodings = {
+            "utf16le.srt": srt.encode("utf-16"),  # LE + BOM, Notepad style
+            "utf16be.srt": b"\xfe\xff" + srt.encode("utf-16-be"),
+            "utf32le.srt": srt.encode("utf-32"),
+            "utf32be.srt": b"\x00\x00\xfe\xff" + srt.encode("utf-32-be"),
+            "utf8bom.srt": b"\xef\xbb\xbf" + srt.encode("utf-8"),
+        }
+        with tempfile.TemporaryDirectory() as tmpdir:
+            for name, data in encodings.items():
+                path = Path(tmpdir) / name
+                path.write_bytes(data)
+                cues = _read_cues(path)
+                self.assertEqual(len(cues), 1, name)
+                self.assertEqual(cues[0].text, "你好世界", name)
+                self.assertEqual((cues[0].start, cues[0].end), (1.0, 3.0), name)
+            truncated = Path(tmpdir) / "truncated.srt"
+            truncated.write_bytes(b"\xff\xfe1\x00\x00")  # odd byte count
+            with self.assertRaises(SystemExit) as ctx:
+                _read_cues(truncated)
+            self.assertIn("not valid UTF-16", str(ctx.exception))
+
     def test_missing_ass_input_reports_not_found_not_unsupported(self):
         # The ASS/SSA guard used to run before the file was read, so a
         # mistyped .ass filename reported "not supported" instead of
