@@ -33,10 +33,17 @@ _BLOCK_TAG_RE = re.compile(
     r"</?(?:br|p|div|li|ul|ol|tr|table|blockquote|h[1-6]|hr|pre|section|article)\b[^>]*>",
     re.IGNORECASE,
 )
-_CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u309f\u30a0-\u30ff]")
+_CJK_RE = re.compile(
+    r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u309f\u30a0-\u30ff"
+    r"\uff66-\uff9f\U00020000-\U0002fa1f\U00030000-\U000323af]"
+)
 # CJK ideographs and Japanese kana: scripts written without spaces
 # between words, where each character is a word-sized unit and a
 # character cut is a usable split boundary (see _split_text_chunks).
+# Halfwidth katakana (\uff66-\uff9f, still common in Japanese
+# subtitles) and the CJK extension planes above U+20000 count too:
+# without them a duration-driven split of such text silently did
+# nothing, the same failure the fullwidth ranges already avoid.
 # Hangul is left out on purpose: Korean separates words with spaces,
 # so it goes through the ordinary word-boundary path.
 # Only strip things that are actually tags. The old pattern also ate

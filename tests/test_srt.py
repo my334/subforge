@@ -454,6 +454,32 @@ class SubtitleTests(unittest.TestCase):
             split_cues([word], max_chars=42, max_duration=5.0), [word]
         )
 
+    def test_split_halfwidth_kana_and_cjk_extension_text(self):
+        # Halfwidth katakana and CJK extension-plane ideographs
+        # (above U+20000) are word-sized units written without
+        # spaces, like the fullwidth ranges, but the CJK test missed
+        # them: a duration-driven split of such text cut at the
+        # 42-char ceiling and silently produced a single over-long
+        # piece. They now split at the even-split size, under both
+        # the duration rule and the character rule.
+        cases = [
+            Cue(start=0.0, end=11.0, text="ﾃｽﾄ" * 10),  # halfwidth katakana
+            Cue(start=0.0, end=11.0, text="\U00020bb7" * 28),  # ext-B ideograph
+        ]
+        for cue in cases:
+            pieces = split_cues([cue], max_chars=42, max_duration=5.0)
+            self.assertEqual(len(pieces), 3)
+            self.assertEqual(pieces[0].start, cue.start)
+            self.assertEqual(pieces[-1].end, cue.end)
+            for prev, cur in zip(pieces, pieces[1:]):
+                self.assertAlmostEqual(prev.end, cur.start, places=6)
+            for piece in pieces:
+                self.assertLessEqual(piece.duration, 5.0 + 1e-9)
+            self.assertEqual("".join(p.text for p in pieces), cue.text)
+            by_chars = split_cues([cue], max_chars=10, max_duration=0)
+            self.assertGreaterEqual(len(by_chars), 3)
+            self.assertEqual("".join(p.text for p in by_chars), cue.text)
+
     def test_parse_timestamp_rejects_absurd_hour_counts(self):
         # A timestamp with hundreds of digits of hours overflowed the
         # int-to-float conversion and crashed the whole parse with a
