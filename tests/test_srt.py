@@ -480,6 +480,65 @@ class SubtitleTests(unittest.TestCase):
             self.assertGreaterEqual(len(by_chars), 3)
             self.assertEqual("".join(p.text for p in by_chars), cue.text)
 
+    def test_split_duration_cap_with_dominant_word(self):
+        # Piece timings are proportional to chunk length, so the
+        # piece count alone does not bound each piece: a 20s cue
+        # holding one 40-char word plus three short words split
+        # into a 42-char chunk and a 3-char tail, and the long
+        # chunk's proportional share was 18.67s — split at a 5s cap
+        # emitted an 18.67s piece. Chunks are now refined at word
+        # boundaries until the cap is reachable and the timings
+        # reallocated under it, so every piece satisfies the cap
+        # whenever the word boundaries allow enough pieces.
+        cue = Cue(start=0.0, end=20.0, text="a" * 40 + " b c d")
+        pieces = split_cues([cue], max_chars=42, max_duration=5.0)
+        self.assertGreaterEqual(len(pieces), 4)
+        for piece in pieces:
+            self.assertLessEqual(piece.duration, 5.0 + 1e-9)
+            self.assertLessEqual(len(piece.text), 42)
+        self.assertEqual(pieces[0].start, 0.0)
+        self.assertEqual(pieces[-1].end, 20.0)
+        for prev, cur in zip(pieces, pieces[1:]):
+            self.assertAlmostEqual(prev.end, cur.start, places=6)
+        self.assertEqual(
+            " ".join(p.text for p in pieces), " ".join(cue.text.split())
+        )
+
+    def test_split_duration_cap_reallocates_tail(self):
+        # The same cap violation through the tail: a 30s cue split
+        # into five even pieces plus a longer tail gave the tail a
+        # 6s proportional share at a 5s cap. The capped allocation
+        # now clamps it and redistributes the freed time.
+        cue = Cue(start=0.0, end=30.0, text="x" * 60 + " hi there friend")
+        pieces = split_cues([cue], max_chars=0, max_duration=5.0)
+        self.assertGreaterEqual(len(pieces), 6)
+        for piece in pieces:
+            self.assertLessEqual(piece.duration, 5.0 + 1e-9)
+        self.assertEqual(pieces[0].start, 0.0)
+        self.assertEqual(pieces[-1].end, 30.0)
+        for prev, cur in zip(pieces, pieces[1:]):
+            self.assertAlmostEqual(prev.end, cur.start, places=6)
+        self.assertEqual(
+            "".join(p.text for p in pieces).replace(" ", ""),
+            cue.text.replace(" ", ""),
+        )
+
+    def test_split_duration_cap_infeasible_still_tiles(self):
+        # When even one piece per word cannot meet the cap (a
+        # 40-char word plus one short word over 20s at a 5s cap),
+        # split must not slice the word into letters for the
+        # duration rule: the pieces still tile the span and keep
+        # the text, and the long piece gets less than its plain
+        # proportional share instead of nearly the whole span.
+        cue = Cue(start=0.0, end=20.0, text="a" * 40 + " b")
+        pieces = split_cues([cue], max_chars=42, max_duration=5.0)
+        self.assertEqual(len(pieces), 2)
+        self.assertEqual(pieces[0].text, "a" * 40)
+        self.assertEqual(pieces[0].start, 0.0)
+        self.assertEqual(pieces[-1].end, 20.0)
+        self.assertAlmostEqual(pieces[0].end, pieces[1].start, places=6)
+        self.assertLess(pieces[0].duration, 20.0 * 40 / 41)
+
     def test_parse_timestamp_rejects_absurd_hour_counts(self):
         # A timestamp with hundreds of digits of hours overflowed the
         # int-to-float conversion and crashed the whole parse with a

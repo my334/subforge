@@ -4,6 +4,19 @@ All notable changes to SubForge are documented here.
 
 ## Unreleased
 
+- **`split`** fix: pieces no longer exceed `max_duration` when the
+  word boundaries allow enough pieces. Piece timings are
+  proportional to chunk length, so the piece count alone did not
+  bound each piece: a 20s cue holding one 40-char word plus three
+  short words split into a 42-char chunk and a 3-char tail, and the
+  long chunk's proportional share was 18.67s at a 5s cap. Chunks
+  are now refined at word boundaries until the cap is reachable
+  and the timings reallocated under it (over-cap pieces clamped,
+  freed time redistributed proportionally). A single dominant word
+  is still never sliced into letters for the duration rule, so its
+  piece may exceed the cap when no allocation can meet it; it now
+  gets less than its plain proportional share instead of nearly
+  the whole span.
 - **`split`** fix: cue length is now measured on the visible dialogue
   (markup stripped, entities decoded), like `validate` and `info`,
   and the pieces are cut from the visible text. Split used to measure

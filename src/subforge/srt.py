@@ -618,6 +618,102 @@ def _split_text_chunks(text: str, parts: int, max_chars: int) -> list[str]:
     return [c for c in final if c]
 
 
+def _split_chunk_at_word_boundary(chunk: str) -> tuple[str, str] | None:
+    """Split a chunk in two at the word boundary nearest its middle."""
+
+    mid = len(chunk) // 2
+    cut = chunk.rfind(" ", 0, mid + 1)
+    if cut <= 0:
+        cut = chunk.find(" ", mid)
+    if cut <= 0:
+        return None
+    left, right = chunk[:cut].strip(), chunk[cut + 1 :].strip()
+    if not left or not right:
+        return None
+    return left, right
+
+
+def _refine_chunks_for_duration(
+    chunks: list[str], span: float, max_duration: float
+) -> list[str]:
+    """Add pieces until the duration cap is reachable, if words allow.
+
+    Piece timings are proportional to chunk length, so the piece
+    count alone does not bound each piece: a 20s cue holding one
+    40-char word plus three short words split into a 42-char chunk
+    and a 3-char tail, and the long chunk's proportional share was
+    18.67s — ``split --max-duration 5`` emitted an 18.67s piece.
+    The capped allocation in ``_allocate_durations`` can keep every
+    piece under the cap only when there are enough pieces
+    (``len(chunks) * max_duration >= span``), so while there are
+    too few, split the longest chunk that still has a word
+    boundary. A chunk that is a single word is never sliced into
+    letters for the duration rule, so a dominant word can leave
+    the cap unreachable; the allocation then does its best.
+    """
+
+    while len(chunks) * max_duration < span - 1e-9:
+        candidates = [i for i, chunk in enumerate(chunks) if " " in chunk]
+        if not candidates:
+            break
+        worst = max(candidates, key=lambda i: len(chunks[i]))
+        split = _split_chunk_at_word_boundary(chunks[worst])
+        if split is None:
+            break
+        chunks[worst : worst + 1] = split
+    return chunks
+
+
+def _allocate_durations(
+    lengths: list[int], span: float, max_duration: float
+) -> list[float]:
+    """Divide span between pieces, proportional to text length.
+
+    When a duration cap applies and a piece's proportional share
+    would exceed it (uneven chunks: five even pieces plus a longer
+    tail gave the tail 6s at a 5s cap), the over-cap pieces are
+    clamped to the cap and the freed time is redistributed
+    proportionally among the rest, repeating until every piece is
+    under the cap. That always succeeds when
+    ``len(lengths) * max_duration >= span`` (see
+    ``_refine_chunks_for_duration``); when even that is not enough
+    pieces — a single dominant word that must not be sliced — the
+    leftover time is spread proportionally, so the cap is exceeded
+    as little as the allocation allows instead of one piece taking
+    nearly the whole span.
+    """
+
+    total = sum(lengths) or 1
+    durations = [span * n / total for n in lengths]
+    if max_duration <= 0 or all(d <= max_duration + 1e-9 for d in durations):
+        return durations
+    clamped = [False] * len(lengths)
+    remaining = span
+    while True:
+        open_idx = [i for i in range(len(lengths)) if not clamped[i]]
+        if not open_idx:
+            break
+        open_total = sum(lengths[i] for i in open_idx) or 1
+        over = [
+            i
+            for i in open_idx
+            if remaining * lengths[i] / open_total > max_duration + 1e-9
+        ]
+        if not over:
+            for i in open_idx:
+                durations[i] = remaining * lengths[i] / open_total
+            remaining = 0.0
+            break
+        for i in over:
+            durations[i] = max_duration
+            clamped[i] = True
+            remaining -= max_duration
+    if remaining > 0:
+        for i in range(len(lengths)):
+            durations[i] += remaining * lengths[i] / total
+    return durations
+
+
 def split_cues(
     cues: Iterable[Cue],
     *,
@@ -630,7 +726,10 @@ def split_cues(
     duration exceeds ``max_duration`` seconds (when > 0). A ``max_chars``
     of 0 disables the character rule so the duration rule works on its own.
     The original time span is divided between the pieces in proportion to
-    their text length. Length is measured on the visible dialogue (markup
+    their text length, capped so no piece exceeds ``max_duration`` when
+    the word boundaries allow enough pieces (a single dominant word is
+    never sliced into letters for the duration rule, so its piece may
+    still exceed the cap). Length is measured on the visible dialogue (markup
     stripped, entities decoded), like ``validate``: a 40-char line wrapped
     in a ``<font>`` tag is not over-long, and the pieces are cut from the
     visible text so a cut can never slice through a tag or leave a piece
@@ -707,14 +806,15 @@ def split_cues(
         if len(chunks) <= 1:
             result.append(cue)
             continue
-        total = sum(len(c) for c in chunks) or 1
         span = cue.end - cue.start
+        if max_duration > 0:
+            chunks = _refine_chunks_for_duration(chunks, span, max_duration)
+        durations = _allocate_durations(
+            [len(chunk) for chunk in chunks], span, max_duration
+        )
         cursor = cue.start
-        for i, chunk in enumerate(chunks):
-            if i == len(chunks) - 1:
-                piece_end = cue.end
-            else:
-                piece_end = cursor + span * (len(chunk) / total)
+        for i, (chunk, duration) in enumerate(zip(chunks, durations)):
+            piece_end = cue.end if i == len(chunks) - 1 else cursor + duration
             result.append(Cue(start=cursor, end=piece_end, text=chunk))
             cursor = piece_end
     return result
