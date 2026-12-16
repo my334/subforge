@@ -711,6 +711,35 @@ class SubtitleTests(unittest.TestCase):
             parse_srt(write_srt(cues))[0].start, cues[0].start
         )
 
+    def test_parse_timestamp_accepts_total_minutes_without_hours(self):
+        # A naive exporter formats a long video's timestamps as total
+        # minutes with no hours field ("75:30.000", "100:00.000");
+        # the exact-two-digit minutes pattern and the unconditional
+        # minutes < 60 check dropped every such cue instead of
+        # parsing it, even though the reading is unambiguous. With
+        # an hours field present, minutes >= 60 stays invalid.
+        self.assertEqual(parse_timestamp("75:30.000"), 4530.0)
+        self.assertEqual(parse_timestamp("100:00.000"), 6000.0)
+        self.assertEqual(parse_timestamp("59:59.999"), 3599.999)
+        for bad in ("1:75:00.000", "00:100:00,000"):
+            with self.assertRaises(ValueError):
+                parse_timestamp(bad)
+        vtt = parse_vtt(
+            "WEBVTT\n\n"
+            "75:30.000 --> 75:32.500\nLate cue\n\n"
+            "100:00.000 --> 100:02.000\nLater cue\n"
+        )
+        self.assertEqual(len(vtt), 2)
+        self.assertEqual((vtt[0].start, vtt[0].end), (4530.0, 4532.5))
+        self.assertEqual((vtt[1].start, vtt[1].end), (6000.0, 6002.0))
+        # Writing normalizes to the hours form, which re-parses to
+        # the same timings.
+        reparsed = parse_vtt(write_vtt(vtt))
+        self.assertEqual(
+            [(c.start, c.end) for c in reparsed],
+            [(4530.0, 4532.5), (6000.0, 6002.0)],
+        )
+
     def test_parse_timestamp_accepts_short_millisecond_fractions(self):
         # Some exporters write 1-2 digit fractions (",5" = 500 ms);
         # such cues used to be silently dropped instead of parsed.

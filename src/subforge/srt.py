@@ -15,19 +15,26 @@ from typing import Iterable, List
 
 
 _TIME_RE = re.compile(
-    r"(?:(?P<h>\d+):)?(?P<m>\d{2}):(?P<s>\d{2})[,.](?P<ms>\d+)"
+    r"(?:(?P<h>\d+):)?(?P<m>\d{2,}):(?P<s>\d{2})[,.](?P<ms>\d+)"
 )
 _TIMING_RE = re.compile(
-    r"(?P<start>(?:\d+:)?\d{2}:\d{2}[,.]\d+)\s*-->\s*"
-    r"(?P<end>(?:\d+:)?\d{2}:\d{2}[,.]\d+)(?:\s+.*)?$"
+    r"(?P<start>(?:\d+:)?\d{2,}:\d{2}[,.]\d+)\s*-->\s*"
+    r"(?P<end>(?:\d+:)?\d{2,}:\d{2}[,.]\d+)(?:\s+.*)?$"
 )
+# The minutes field is "\d{2,}", not exactly two digits: a naive
+# exporter that formats a long video's timestamps as total minutes
+# writes "75:30.000" (or "100:00.000") with no hours field, and the
+# exact-two-digits pattern dropped every such cue instead of parsing
+# it. The reading is unambiguous — with no hours field the minutes
+# are the total minute count — and parse_timestamp still rejects a
+# minutes field of 60+ when an hours field is present.
 # The spaces around "-->" are optional: some exporters write
 # "00:00:01,000-->00:00:03,500" with no spaces at all, and the old
 # "\s+-->\s+" dropped every cue in such a file instead of parsing
 # it. The timestamps on both sides still pin the match, so a
 # dialogue line cannot be mistaken for a timing line.
 _TAG_RE = re.compile(
-    r"</?[A-Za-z][^>]*>|<(?:\d+:)?\d{2}:\d{2}[,.]\d+>|\{\\[^}]+\}"
+    r"</?[A-Za-z][^>]*>|<(?:\d+:)?\d{2,}:\d{2}[,.]\d+>|\{\\[^}]+\}"
 )
 _BLOCK_TAG_RE = re.compile(
     r"</?(?:br|p|div|li|ul|ol|tr|table|blockquote|h[1-6]|hr|pre|section|article)\b[^>]*>",
@@ -77,6 +84,10 @@ def parse_timestamp(value: str) -> float:
 
     The short MM:SS form is valid WebVTT (a cue under one hour need not
     carry an hours field); without it such cues were silently dropped.
+    Without an hours field the minutes are the total minute count, so
+    a total-minutes timestamp from a naive exporter ("75:30.000",
+    "100:00.000") parses as 75 or 100 minutes instead of dropping the
+    cue; with an hours field present, minutes must still be under 60.
     The millisecond fraction may also have 1-2 digits (",5" means 500 ms,
     ",25" means 250 ms), as some exporters write it that way; such cues
     used to be silently dropped too. Fractions longer than 3 digits
@@ -104,8 +115,12 @@ def parse_timestamp(value: str) -> float:
         # int()'s string-conversion limit: report it like any other
         # invalid timestamp instead of leaking that message.
         raise ValueError(f"Invalid timestamp: {value!r}") from None
-    if minutes >= 60 or seconds >= 60:
+    if seconds >= 60 or (match.group("h") is not None and minutes >= 60):
         # Without this, "00:75:00,000" would silently parse as 4500s.
+        # The minutes limit only applies with an hours field present:
+        # "75:30.000" has no other reading than 75 minutes, and a
+        # total-minutes exporter writes exactly that for cues past
+        # the one-hour mark.
         raise ValueError(f"Invalid timestamp: {value!r}")
     try:
         total = hours * 3600 + minutes * 60 + seconds + millis / 1000

@@ -4,6 +4,15 @@ All notable changes to SubForge are documented here.
 
 ## Unreleased
 
+- **parser** fix: total-minutes timestamps with no hours field
+  (`75:30.000`, `100:00.000`) now parse instead of silently dropping
+  the cue. A naive exporter that formats a long video's timestamps
+  as total minutes writes exactly that past the one-hour mark, and
+  the exact-two-digit minutes pattern plus the unconditional
+  minutes < 60 check rejected every such cue even though the
+  reading is unambiguous. With an hours field present, minutes of
+  60+ are still rejected (`00:75:00,000` stays invalid), and
+  writing normalizes recovered cues to the hours form.
 - **`split`** fix: pieces no longer exceed `max_duration` when the
   word boundaries allow enough pieces. Piece timings are
   proportional to chunk length, so the piece count alone did not
