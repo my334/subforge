@@ -15,26 +15,33 @@ from typing import Iterable, List
 
 
 _TIME_RE = re.compile(
-    r"(?:(?P<h>\d+):)?(?P<m>\d{2,}):(?P<s>\d{2})[,.](?P<ms>\d+)"
+    r"(?:(?P<h>\d+):)?(?P<m>\d+):(?P<s>\d+)(?:[,.](?P<ms>\d+))?"
 )
 _TIMING_RE = re.compile(
-    r"(?P<start>(?:\d+:)?\d{2,}:\d{2}[,.]\d+)\s*-->\s*"
-    r"(?P<end>(?:\d+:)?\d{2,}:\d{2}[,.]\d+)(?:\s+.*)?$"
+    r"(?P<start>(?:\d+:)?\d+:\d+(?:[,.]\d+)?)\s*-->\s*"
+    r"(?P<end>(?:\d+:)?\d+:\d+(?:[,.]\d+)?)(?:\s+.*)?$"
 )
-# The minutes field is "\d{2,}", not exactly two digits: a naive
+# The minutes field is "\d+", not exactly two digits: a naive
 # exporter that formats a long video's timestamps as total minutes
 # writes "75:30.000" (or "100:00.000") with no hours field, and the
 # exact-two-digits pattern dropped every such cue instead of parsing
 # it. The reading is unambiguous — with no hours field the minutes
 # are the total minute count — and parse_timestamp still rejects a
-# minutes field of 60+ when an hours field is present.
+# minutes field of 60+ when an hours field is present. The seconds
+# field is "\d+" for the same reason: field width carries no
+# meaning, so an unpadded "1:2:3,4" from a naive f-string exporter
+# reads positionally like any other timestamp, and the value checks
+# still reject seconds of 60+. The millisecond fraction is optional:
+# an exporter built on str(timedelta) writes "0:01:05 --> 0:01:08"
+# with no fraction at all, and requiring one dropped every cue in
+# such a file even though the whole-second reading is unambiguous.
 # The spaces around "-->" are optional: some exporters write
 # "00:00:01,000-->00:00:03,500" with no spaces at all, and the old
 # "\s+-->\s+" dropped every cue in such a file instead of parsing
 # it. The timestamps on both sides still pin the match, so a
 # dialogue line cannot be mistaken for a timing line.
 _TAG_RE = re.compile(
-    r"</?[A-Za-z][^>]*>|<(?:\d+:)?\d{2,}:\d{2}[,.]\d+>|\{\\[^}]+\}"
+    r"</?[A-Za-z][^>]*>|<(?:\d+:)?\d+:\d+[,.]\d+>|\{\\[^}]+\}"
 )
 _BLOCK_TAG_RE = re.compile(
     r"</?(?:br|p|div|li|ul|ol|tr|table|blockquote|h[1-6]|hr|pre|section|article)\b[^>]*>",
@@ -62,7 +69,11 @@ _CJK_RE = re.compile(
 # middle alternative is a WebVTT timestamp tag ("<00:00:02.000>", used
 # for karaoke highlighting): it starts with a digit, so the HTML
 # alternative missed it and the tag survived cleaning as literal text,
-# but its full timestamp shape still cannot match a comparison.
+# but its full timestamp shape still cannot match a comparison. The
+# fraction stays required here, unlike on timing lines: inline, a
+# fractionless "<12:30>" is literal dialogue text ("meet at <12:30>"),
+# not markup, and no "-->" pins the reading the way a timing line
+# does. Unpadded fields with a fraction ("<1:2:3,4>") still count.
 
 
 @dataclass
@@ -93,6 +104,12 @@ def parse_timestamp(value: str) -> float:
     used to be silently dropped too. Fractions longer than 3 digits
     (microsecond precision, e.g. ".123456" from some exporters) are
     rounded to the nearest millisecond instead of rejecting the cue.
+    The fraction may be missing entirely ("0:01:05", as an exporter
+    built on str(timedelta) writes it), and the minutes/seconds
+    fields may be unpadded ("1:2:3,4"): field width carries no
+    meaning, so both read unambiguously as whole-second or positional
+    timestamps instead of dropping the cue. Writing normalizes every
+    recovered cue back to the padded HH:MM:SS,mmm form.
     A timestamp too large to write back out (above ~1.8e305 s, where
     the seconds-to-milliseconds conversion overflows) is rejected, so
     a parsed cue can always be written again.
@@ -106,7 +123,9 @@ def parse_timestamp(value: str) -> float:
         minutes = int(match.group("m"))
         seconds = int(match.group("s"))
         ms_text = match.group("ms")
-        if len(ms_text) <= 3:
+        if ms_text is None:
+            millis = 0
+        elif len(ms_text) <= 3:
             millis = int(ms_text) * 10 ** (3 - len(ms_text))
         else:
             millis = round(int(ms_text) / 10 ** (len(ms_text) - 3))

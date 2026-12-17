@@ -740,6 +740,38 @@ class SubtitleTests(unittest.TestCase):
             [(4530.0, 4532.5), (6000.0, 6002.0)],
         )
 
+    def test_parse_timestamp_accepts_fractionless_and_unpadded_timestamps(self):
+        # An exporter built on str(timedelta) writes whole-second
+        # timestamps with no millisecond fraction ("0:01:05"), and a
+        # naive f-string exporter writes unpadded fields ("1:2:3,4");
+        # requiring a fraction and two-digit fields dropped every
+        # such cue instead of parsing it, even though both readings
+        # are unambiguous. Out-of-range values stay invalid.
+        self.assertEqual(parse_timestamp("00:00:01"), 1.0)
+        self.assertEqual(parse_timestamp("0:01:05"), 65.0)
+        self.assertEqual(parse_timestamp("01:05"), 65.0)
+        self.assertEqual(parse_timestamp("1:2:3,4"), 3723.4)
+        self.assertEqual(parse_timestamp("75:30"), 4530.0)
+        for bad in ("00:00:60", "00:60:00", "1:2:60,0"):
+            with self.assertRaises(ValueError):
+                parse_timestamp(bad)
+        cues = parse_srt("1\n0:01:05 --> 0:01:08\nHello timedelta\n")
+        self.assertEqual(len(cues), 1)
+        self.assertEqual((cues[0].start, cues[0].end), (65.0, 68.0))
+        vtt = parse_vtt("WEBVTT\n\n00:00:01 --> 00:00:03\nHello whole seconds\n")
+        self.assertEqual(len(vtt), 1)
+        self.assertEqual((vtt[0].start, vtt[0].end), (1.0, 3.0))
+        # Writing normalizes to the padded fraction form, which
+        # re-parses to the same timings.
+        self.assertIn("00:01:05,000 --> 00:01:08,000", write_srt(cues))
+        reparsed = parse_srt(write_srt(cues))
+        self.assertEqual(
+            [(c.start, c.end) for c in reparsed], [(65.0, 68.0)]
+        )
+        # An unpadded karaoke timestamp tag is markup, not text;
+        # a fractionless "<12:30>" stays literal (covered above).
+        self.assertEqual(clean_text("sing <1:2:3,4>along"), "sing along")
+
     def test_parse_timestamp_accepts_short_millisecond_fractions(self):
         # Some exporters write 1-2 digit fractions (",5" = 500 ms);
         # such cues used to be silently dropped instead of parsed.

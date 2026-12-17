@@ -4,6 +4,19 @@ All notable changes to SubForge are documented here.
 
 ## Unreleased
 
+- **parser** fix: fractionless and unpadded timestamps now parse
+  instead of silently dropping the cue. An exporter built on
+  `str(timedelta)` writes whole-second timings with no millisecond
+  fraction (`0:01:05 --> 0:01:08`), and a naive f-string exporter
+  writes unpadded fields (`1:2:3,4`); requiring a fraction and
+  two-digit minutes/seconds fields rejected every such cue even
+  though both readings are unambiguous. Out-of-range values stay
+  invalid (seconds of 60+, minutes of 60+ with an hours field),
+  writing normalizes recovered cues to the padded `HH:MM:SS,mmm`
+  form, and an unpadded WebVTT karaoke timestamp tag (`<1:2:3,4>`)
+  is stripped by `clean` like any other — the fraction stays
+  required inline, so literal dialogue text like `<12:30>` is
+  still not eaten as markup.
 - **parser** fix: total-minutes timestamps with no hours field
   (`75:30.000`, `100:00.000`) now parse instead of silently dropping
   the cue. A naive exporter that formats a long video's timestamps
