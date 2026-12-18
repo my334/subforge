@@ -4,6 +4,23 @@ All notable changes to SubForge are documented here.
 
 ## Unreleased
 
+- **`split`** improvement: pieces now prefer sentence boundaries.
+  The cut used to land at the word boundary (or, for CJK text, the
+  character position) nearest the even-split size, so pieces
+  routinely broke mid-sentence ("第一句话已经说完 /
+  了。第二句话接着 / ...", "This is the first sentence / here.
+  Then ..."). A sentence end near the target size — at least half
+  of it, at most twice it, never past the character ceiling — now
+  wins over a plain word boundary, in CJK and Latin text alike;
+  outside that window the old boundary logic applies unchanged, so
+  a distant sentence end cannot swallow the cue into one over-long
+  piece. CJK enders (。！？…) count wherever they stand, Latin
+  ".!?" only at a real sentence end (a decimal like "3.5" is never
+  cut after its dot), and consecutive enders/closers ("？！",
+  "。”") stay with the sentence they close. The character and
+  duration caps, the span tiling and the text preservation are
+  unchanged: under the duration rule the capped allocation keeps
+  every piece at the cap despite the uneven sentence lengths.
 - **parser** fix: fractionless and unpadded timestamps now parse
   instead of silently dropping the cue. An exporter built on
   `str(timedelta)` writes whole-second timings with no millisecond

@@ -539,6 +539,73 @@ class SubtitleTests(unittest.TestCase):
         self.assertAlmostEqual(pieces[0].end, pieces[1].start, places=6)
         self.assertLess(pieces[0].duration, 20.0 * 40 / 41)
 
+    def test_split_prefers_sentence_boundaries(self):
+        # Split used to cut at the word boundary (or, for CJK, the
+        # character position) nearest the even-split size, so pieces
+        # routinely landed mid-sentence: "第一句话已经说完 /
+        # 了。第二句话接着 / ..." and "This is the first sentence /
+        # here. Then ...". A sentence end near the target size now
+        # wins, in CJK and Latin text alike, while the caps and the
+        # tiling still hold.
+        cjk = Cue(
+            start=0.0,
+            end=12.0,
+            text="第一句话已经说完了。第二句话接着说下去内容很长很长。",
+        )
+        pieces = split_cues([cjk], max_chars=12, max_duration=0)
+        self.assertEqual(pieces[0].text, "第一句话已经说完了。")
+        for piece in pieces:
+            self.assertLessEqual(len(piece.text), 12)
+        self.assertEqual("".join(p.text for p in pieces), cjk.text)
+        self.assertEqual(pieces[0].start, 0.0)
+        self.assertEqual(pieces[-1].end, 12.0)
+        latin = Cue(
+            start=0.0,
+            end=20.0,
+            text="This is the first sentence here. Then a second sentence "
+            "follows with more words to say.",
+        )
+        pieces = split_cues([latin], max_chars=42, max_duration=0)
+        self.assertEqual(pieces[0].text, "This is the first sentence here.")
+        for piece in pieces:
+            self.assertLessEqual(len(piece.text), 42)
+        self.assertEqual(
+            " ".join(p.text for p in pieces), " ".join(latin.text.split())
+        )
+        # Under the duration rule the sentence cut still wins when it
+        # is near the target, and the capped allocation keeps every
+        # piece at the cap despite the uneven lengths.
+        timed = Cue(
+            start=0.0,
+            end=20.0,
+            text="大家好欢迎来到我的频道。今天我们来聊一聊字幕工具的事情。",
+        )
+        pieces = split_cues([timed], max_chars=42, max_duration=5.0)
+        self.assertEqual(pieces[0].text, "大家好欢迎来到我的频道。")
+        for piece in pieces:
+            self.assertLessEqual(piece.duration, 5.0 + 1e-9)
+        self.assertEqual("".join(p.text for p in pieces), timed.text)
+        # A Latin dot only counts at a real sentence end: the decimal
+        # in "3.5" is never cut after its dot.
+        decimal = Cue(
+            start=0.0,
+            end=12.0,
+            text="The value is 3.5 exactly and more words follow here "
+            "to make this split.",
+        )
+        pieces = split_cues([decimal], max_chars=30, max_duration=0)
+        self.assertIn("3.5", pieces[0].text)
+        for piece in pieces:
+            self.assertFalse(piece.text.endswith("3."))
+        # Consecutive enders stay with the sentence they close.
+        excited = Cue(
+            start=0.0,
+            end=12.0,
+            text="真的吗？！太好了我们继续说下去吧后面的内容还有很多很多。",
+        )
+        pieces = split_cues([excited], max_chars=12, max_duration=0)
+        self.assertEqual(pieces[0].text, "真的吗？！")
+
     def test_parse_timestamp_rejects_absurd_hour_counts(self):
         # A timestamp with hundreds of digits of hours overflowed the
         # int-to-float conversion and crashed the whole parse with a

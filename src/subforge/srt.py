@@ -574,9 +574,57 @@ def scale_cues(cues: Iterable[Cue], factor: float) -> list[Cue]:
     return scaled
 
 
-def _split_text_chunks(text: str, parts: int, max_chars: int) -> list[str]:
-    """Split text into about ``parts`` chunks, preferring word boundaries.
+_SENTENCE_ENDERS = "。！？…"
+_SENTENCE_CLOSERS = "”’\"')）」』"
 
+
+def _sentence_cut(rest: str, target: int, ceiling: int) -> int | None:
+    """Length of a cut ending at sentence punctuation near target.
+
+    A cut that ends a sentence reads far better than one that lands
+    mid-sentence ("了。第二句话接着" / "here. Then ..."), so a
+    sentence end near the even-split size wins over a plain word
+    boundary. "Near" is bounded on both sides — at least half the
+    target, at most twice it and never past the ceiling — so a
+    distant sentence end cannot swallow the rest of the cue into one
+    over-long piece or leave a tiny fragment; outside the window the
+    caller falls back to the ordinary boundary logic. CJK enders
+    (。！？…) count wherever they stand; Latin ".!?" count only at a
+    real sentence end (followed by a space, a closing quote/bracket,
+    or the end of the text), so a decimal ("3.5") is never cut after
+    its dot. Consecutive enders and closers ("？！", "。”") stay with
+    the sentence they close.
+    """
+
+    limit = min(ceiling, target * 2)
+    best: int | None = None
+    for i, char in enumerate(rest):
+        if i + 1 > limit:
+            break
+        if char in _SENTENCE_ENDERS:
+            end = i + 1
+        elif char in ".!?":
+            end = i + 1
+            while end < len(rest) and rest[end] in _SENTENCE_CLOSERS:
+                end += 1
+            if end < len(rest) and rest[end] != " ":
+                continue
+        else:
+            continue
+        while end < len(rest) and rest[end] in _SENTENCE_ENDERS + _SENTENCE_CLOSERS:
+            end += 1
+        if end > limit or end >= len(rest) or end < max(1, target // 2):
+            continue
+        if best is None or abs(end - target) <= abs(best - target):
+            best = end
+    return best
+
+
+def _split_text_chunks(text: str, parts: int, max_chars: int) -> list[str]:
+    """Split text into about ``parts`` chunks, preferring sentence boundaries.
+
+    A sentence end near the even-split size is the first choice (see
+    ``_sentence_cut``), then a word boundary, then a character cut.
     Works for space-separated languages and for CJK text without spaces
     (falls back to character cuts when a single "word" is too long).
 
@@ -598,6 +646,11 @@ def _split_text_chunks(text: str, parts: int, max_chars: int) -> list[str]:
     for _ in range(parts - 1):
         if not rest:
             break
+        sentence_cut = _sentence_cut(rest, target, ceiling)
+        if sentence_cut is not None:
+            chunks.append(rest[:sentence_cut])
+            rest = rest[sentence_cut:].lstrip()
+            continue
         # Prefer a word boundary near the target size ...
         cut = rest.rfind(" ", 0, target + 1)
         if cut < target // 2 and ceiling > target:
