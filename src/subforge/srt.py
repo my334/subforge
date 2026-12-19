@@ -665,15 +665,30 @@ def _split_text_chunks(text: str, parts: int, max_chars: int) -> list[str]:
                 # so a duration-driven split silently did nothing, and
                 # a longer CJK cue came out as one 26s piece plus a
                 # tail. A CJK character is a word-sized unit, so a
-                # character cut is a word boundary there. Text whose
-                # first word is not CJK keeps the ceiling cut below,
-                # so a one-word Latin cue is never sliced into letters
-                # just to satisfy the duration rule.
+                # character cut is a word boundary there.
                 cut = min(target, len(rest))
-            else:
+                chunks.append(rest[:cut])
+                rest = rest[cut:].lstrip()
+            elif max_chars > 0:
+                # The character cap is a hard limit, so a word longer
+                # than it must be sliced at the ceiling to satisfy it.
                 cut = min(max(target, ceiling), len(rest))
-            chunks.append(rest[:cut])
-            rest = rest[cut:].lstrip()
+                chunks.append(rest[:cut])
+                rest = rest[cut:].lstrip()
+            else:
+                # Duration-driven split (max_chars disabled): the
+                # ceiling equals the target here, so the ceiling cut
+                # above sliced a Latin word into letter fragments
+                # ("xxxx…" at 25-char boundaries) purely to satisfy
+                # the duration rule — exactly what split_cues promises
+                # never to do. Take the whole first word as the chunk
+                # instead; _refine_chunks_for_duration adds pieces at
+                # other word boundaries, and a dominant word's piece
+                # may exceed the cap, as documented.
+                word_end = rest.find(" ")
+                cut = word_end if word_end > 0 else len(rest)
+                chunks.append(rest[:cut])
+                rest = rest[cut:].lstrip()
         else:
             chunks.append(rest[:cut])
             rest = rest[cut + 1 :].lstrip()
@@ -698,9 +713,18 @@ def _split_text_chunks(text: str, parts: int, max_chars: int) -> list[str]:
                 final.append(chunk[:cut])
                 chunk = chunk[cut:].lstrip()
         else:
+            # Duration-driven only: split an over-long tail at a word
+            # boundary, never mid-word (the old hard slice at the
+            # ceiling chopped a dominant Latin word into letter
+            # fragments, the same violation the main loop now
+            # avoids). A single-word chunk has no boundary to split
+            # at and stays whole.
             while len(chunk) > ceiling * 2:
-                final.append(chunk[:ceiling])
-                chunk = chunk[ceiling:]
+                split = _split_chunk_at_word_boundary(chunk)
+                if split is None:
+                    break
+                final.append(split[0])
+                chunk = split[1]
         final.append(chunk)
     return [c for c in final if c]
 

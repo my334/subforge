@@ -508,8 +508,13 @@ class SubtitleTests(unittest.TestCase):
         # The same cap violation through the tail: a 30s cue split
         # into five even pieces plus a longer tail gave the tail a
         # 6s proportional share at a 5s cap. The capped allocation
-        # now clamps it and redistributes the freed time.
-        cue = Cue(start=0.0, end=30.0, text="x" * 60 + " hi there friend")
+        # now clamps it and redistributes the freed time. The tail
+        # here is one long word (30 chars against five 4-char words,
+        # an 18s proportional share): the cap is met by clamping and
+        # redistribution alone, since a duration-driven split must
+        # not slice the word into letters (see
+        # test_split_duration_only_never_slices_a_word).
+        cue = Cue(start=0.0, end=30.0, text="aaaa bbbb cccc dddd eeee " + "f" * 30)
         pieces = split_cues([cue], max_chars=0, max_duration=5.0)
         self.assertGreaterEqual(len(pieces), 6)
         for piece in pieces:
@@ -522,6 +527,33 @@ class SubtitleTests(unittest.TestCase):
             "".join(p.text for p in pieces).replace(" ", ""),
             cue.text.replace(" ", ""),
         )
+
+    def test_split_duration_only_never_slices_a_word(self):
+        # With the character rule disabled (max_chars=0), the split
+        # is driven by duration alone, and split_cues promises a
+        # word is never sliced into letters for the duration rule.
+        # The chunker's hard-cut fallback used the target size as
+        # its ceiling in this mode, so a 20s cue holding one
+        # 100-char word came out as four 25-char letter fragments.
+        # A one-word cue now stays whole (its piece may exceed the
+        # cap, as documented), and a dominant word keeps its shape
+        # while the short words around it still split off.
+        cue = Cue(start=0.0, end=20.0, text="x" * 100)
+        pieces = split_cues([cue], max_chars=0, max_duration=5.0)
+        self.assertEqual(len(pieces), 1)
+        self.assertEqual(pieces[0].text, "x" * 100)
+
+        cue = Cue(start=0.0, end=20.0, text="x" * 100 + " short words here now")
+        pieces = split_cues([cue], max_chars=0, max_duration=5.0)
+        self.assertGreaterEqual(len(pieces), 2)
+        self.assertEqual(pieces[0].text, "x" * 100)
+        self.assertEqual(
+            " ".join(p.text for p in pieces), " ".join(cue.text.split())
+        )
+        self.assertEqual(pieces[0].start, 0.0)
+        self.assertEqual(pieces[-1].end, 20.0)
+        for prev, cur in zip(pieces, pieces[1:]):
+            self.assertAlmostEqual(prev.end, cur.start, places=6)
 
     def test_split_duration_cap_infeasible_still_tiles(self):
         # When even one piece per word cannot meet the cap (a
