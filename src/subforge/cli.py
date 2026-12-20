@@ -77,16 +77,20 @@ def _read_cues(path: Path) -> list[Cue]:
     except OSError as exc:
         detail = exc.strerror or str(exc)
         raise SystemExit(f"Error: cannot read input file {path}: {detail}") from None
-    text = _decode_subtitle_bytes(data, path)
     if suffix in {".ass", ".ssa"}:
         # .ssa is the older sibling of .ass: same family, also export-only
         # for now. Without this it fell through to the SRT parser and
         # silently produced zero cues, so a convert would quietly write
         # an empty output file instead of telling the user.
-        # The check runs after the file is read: a missing .ass/.ssa file
-        # used to report "not supported" instead of "not found", so a
-        # mistyped filename looked like a format problem.
+        # The check runs after the file is read but before it is decoded:
+        # a missing .ass/.ssa file used to report "not supported" instead
+        # of "not found", so a mistyped filename looked like a format
+        # problem — and a GBK-encoded .ass (common for Chinese subtitles)
+        # used to report "not valid UTF-8, convert it first", a dead end,
+        # since the converted file only then reported "not supported".
+        # The format is unsupported whatever its encoding, so say that.
         raise SystemExit("ASS/SSA input is not supported yet (ASS/SSA is an export-only format for now).")
+    text = _decode_subtitle_bytes(data, path)
     if suffix == ".vtt":
         cues = parse_vtt(text)
     elif suffix == ".srt":

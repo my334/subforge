@@ -4,6 +4,14 @@ All notable changes to SubForge are documented here.
 
 ## Unreleased
 
+- **CLI** fix: a GBK-encoded `.ass`/`.ssa` input now reports "ASS/SSA
+  input is not supported yet" instead of "not valid UTF-8, convert it
+  first". The unsupported-format guard ran after decoding, so the
+  encoding error sent the user to convert a file that was only going
+  to be rejected for its format anyway — a dead end. The guard now
+  runs after the file is read (a missing `.ass` still reports "not
+  found", not "not supported") but before it is decoded, since the
+  format is unsupported whatever its encoding.
 - **`split`** improvement: pieces now prefer sentence boundaries.
   The cut used to land at the word boundary (or, for CJK text, the
   character position) nearest the even-split size, so pieces

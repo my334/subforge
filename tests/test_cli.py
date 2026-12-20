@@ -104,6 +104,22 @@ class CliInputTests(unittest.TestCase):
         self.assertIn("not supported", message)
         self.assertIn("SSA", message)
 
+    def test_gbk_ass_input_reports_unsupported_not_encoding(self):
+        # The ASS/SSA guard used to run after decoding, so a GBK-encoded
+        # .ass (common for Chinese subtitles) reported "not valid UTF-8,
+        # convert it first" — a dead end, since the converted file only
+        # then reported "not supported". The format is unsupported
+        # whatever its encoding, so that is what the error must say.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            for name in ("subs.ass", "subs.ssa"):
+                path = Path(tmpdir) / name
+                path.write_bytes("[Script Info]\nTitle: 中文标题\n".encode("gbk"))
+                with self.assertRaises(SystemExit) as ctx:
+                    _read_cues(path)
+                message = str(ctx.exception)
+                self.assertIn("not supported", message)
+                self.assertNotIn("UTF-8", message)
+
     def test_directory_as_input_gives_clear_error(self):
         with self.assertRaises(SystemExit) as ctx:
             _read_cues(Path("."))
