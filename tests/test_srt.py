@@ -372,6 +372,47 @@ class SubtitleTests(unittest.TestCase):
         )
         self.assertIn("overlap", {i["kind"] for i in reversed_overlap})
 
+    def test_validate_empty_cue_does_not_hide_timing_errors(self):
+        # An empty cue used to stop validation at its "empty" error,
+        # so a blank cue that also had a broken timing reported only
+        # the missing text — the timing error appeared only after
+        # fixing the text and re-running. Both errors are independent,
+        # so both are reported in one pass.
+        cases = (
+            (Cue(start=-5.0, end=-1.0, text="  "), "negative_timing"),
+            (Cue(start=2.0, end=2.0, text=""), "non_positive_duration"),
+            (Cue(start=float("nan"), end=3.0, text="<i></i>"), "non_finite_timing"),
+            (Cue(start=1e306, end=2e306, text=""), "unwritable_timing"),
+        )
+        for cue, timing_kind in cases:
+            kinds = [i["kind"] for i in validate_cues([cue])]
+            self.assertEqual(kinds, ["empty", timing_kind])
+        # An empty cue with a sound timing still reports only "empty":
+        # the dialogue-based warnings stay off for text that is not there.
+        issues = validate_cues([Cue(start=0.0, end=0.1, text="  ")])
+        self.assertEqual(
+            [(i["level"], i["kind"]) for i in issues], [("error", "empty")]
+        )
+
+    def test_validate_overlap_counts_empty_cues_with_sound_timings(self):
+        # Overlap tracking used to skip empty cues entirely, so a
+        # blank cue spanning 0-5s hid its collision with the dialogue
+        # cue at 1-2s. An empty cue with a usable interval now takes
+        # part in overlap checks like any other cue.
+        issues = validate_cues(
+            [Cue(start=0.0, end=5.0, text="  "), Cue(start=1.0, end=2.0, text="Hi")]
+        )
+        self.assertIn((2, "overlap"), {(i["cue"], i["kind"]) for i in issues})
+        # And an empty cue overlapping an earlier dialogue cue is
+        # flagged itself, next to its "empty" error.
+        issues = validate_cues(
+            [Cue(start=0.0, end=5.0, text="Hi"), Cue(start=1.0, end=2.0, text="")]
+        )
+        self.assertEqual(
+            {(i["cue"], i["kind"]) for i in issues},
+            {(2, "empty"), (2, "overlap")},
+        )
+
     def test_split_by_duration_with_short_text(self):
         # Duration-driven split must work even when the text is shorter
         # than max_chars (previously it silently produced a single chunk).

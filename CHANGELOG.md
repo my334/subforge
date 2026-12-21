@@ -4,6 +4,16 @@ All notable changes to SubForge are documented here.
 
 ## Unreleased
 
+- **`validate`** fix: an empty cue no longer hides its other
+  problems. Validation stopped at the "empty" error, so a blank cue
+  that also had a negative, non-finite, unwritable or non-positive
+  timing reported only the missing text — the timing error surfaced
+  only after fixing the text and re-running. The timing checks now
+  run for empty cues too, so both errors are reported in one pass,
+  and an empty cue with a sound interval takes part in overlap
+  checks (a blank cue spanning 0–5s used to hide its collision with
+  the dialogue cue at 1–2s). The dialogue-based warnings (duration,
+  line length, reading speed) still stay off for empty cues.
 - **CLI** fix: a GBK-encoded `.ass`/`.ssa` input now reports "ASS/SSA
   input is not supported yet" instead of "not valid UTF-8, convert it
   first". The unsupported-format guard ran after decoding, so the

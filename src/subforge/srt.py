@@ -948,7 +948,9 @@ def validate_cues(
     a usable cue. Line
     length and reading speed are measured on the visible dialogue
     (markup stripped, entities decoded), and a cue with no visible
-    text is an empty-cue error.
+    text is an empty-cue error. A cue can carry several issues at
+    once: an empty cue with a broken timing reports both errors,
+    instead of hiding the timing problem behind the empty one.
     """
 
     if max_chars_per_line <= 0:
@@ -993,9 +995,17 @@ def validate_cues(
         # at all. clean_text is the project's visible-text form (the
         # ASS and TXT writers export it for the same reason).
         visible = clean_text(cue.text)
-        if not visible:
+        empty = not visible
+        if empty:
+            # Report the empty cue but keep checking its timing: the
+            # old `continue` here stopped at this one error, so an
+            # empty cue that also had a negative, non-finite or
+            # non-positive timing reported only "empty" — the timing
+            # error surfaced only after the user fixed the text and
+            # re-ran validate. The timing checks below are independent
+            # of the text, so run them either way; the text-based
+            # warnings are skipped for an empty cue further down.
             add("error", "empty", "cue has no text")
-            continue
         if not (math.isfinite(cue.start) and math.isfinite(cue.end)):
             # A cue built directly with a NaN/inf timing (the parsers
             # never produce one) used to slip through as misleading
@@ -1039,7 +1049,20 @@ def validate_cues(
             for prev in previous
         ):
             add("warning", "overlap", "overlaps another cue")
+        # Only cues that reach this point join the overlap tracking:
+        # their interval is finite, writable and positive, so it can
+        # really collide with another cue's. That now includes empty
+        # cues with a sound interval — the old early `continue` kept
+        # them out, so a blank cue spanning 0-5s hid its overlap with
+        # the dialogue cue at 1-2s. Cues rejected above for a broken
+        # timing stay out: their interval is not a usable span.
         previous.append(cue)
+        if empty:
+            # The duration, line-length and reading-speed warnings
+            # measure dialogue; an empty cue already carries its
+            # error (plus any timing error and overlap above), so
+            # they would only add noise about text that is not there.
+            continue
         if cue.duration < min_duration:
             add("warning", "too_short", f"duration {cue.duration:.2f}s is below {min_duration}s")
         if cue.duration > max_duration:
