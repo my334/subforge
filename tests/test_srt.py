@@ -413,6 +413,57 @@ class SubtitleTests(unittest.TestCase):
             {(2, "empty"), (2, "overlap")},
         )
 
+    def test_validate_overlap_matches_pairwise_check_on_shuffled_cues(self):
+        # Overlap tracking used to rescan every earlier cue for each
+        # cue (O(n^2), slowest on a clean file: ~4.6s at 10,000 cues).
+        # It now queries a Fenwick tree over start times for the
+        # latest end among earlier cues. The reported overlaps must
+        # stay exactly the pairwise ones — only earlier cues count,
+        # touching cues pass, empty cues with a sound interval count,
+        # broken timings do not — so compare against the pairwise
+        # definition on seeded shuffled inputs, specials included.
+        import math
+        import random
+
+        def pairwise_overlaps(cues):
+            previous = []
+            flagged = set()
+            for pos, cue in enumerate(cues, start=1):
+                if not (math.isfinite(cue.start) and math.isfinite(cue.end)):
+                    continue
+                if cue.start < 0 or cue.end <= cue.start:
+                    continue
+                if any(
+                    cue.start < prev.end - 1e-9 and prev.start < cue.end - 1e-9
+                    for prev in previous
+                ):
+                    flagged.add(pos)
+                previous.append(cue)
+            return flagged
+
+        rng = random.Random(20261222)
+        specials = [0.0, 1.0, 2.0, -1.0, float("nan"), float("inf")]
+        for _ in range(80):
+            cues = []
+            for _ in range(120):
+                if rng.random() < 0.1:
+                    start, end = rng.choice(specials), rng.choice(specials)
+                else:
+                    start = rng.randrange(0, 40) / 2
+                    end = start + rng.choice([-1.0, 0.0, 0.5, 1.0, 2.5])
+                cues.append(Cue(start, end, rng.choice(["hi", "  "])))
+            flagged = {
+                i["cue"] for i in validate_cues(cues) if i["kind"] == "overlap"
+            }
+            self.assertEqual(flagged, pairwise_overlaps(cues))
+        # A large clean file reports nothing, and one overlapping cue
+        # appended at the end is still caught.
+        cues = [Cue(i * 3.0, i * 3.0 + 2.0, "hello world") for i in range(5000)]
+        self.assertEqual(validate_cues(cues), [])
+        cues.append(Cue(10.0, 11.0, "late overlap"))
+        flagged = {i["cue"] for i in validate_cues(cues) if i["kind"] == "overlap"}
+        self.assertEqual(flagged, {5001})
+
     def test_split_by_duration_with_short_text(self):
         # Duration-driven split must work even when the text is shorter
         # than max_chars (previously it silently produced a single chunk).

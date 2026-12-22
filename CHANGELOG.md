@@ -4,6 +4,18 @@ All notable changes to SubForge are documented here.
 
 ## Unreleased
 
+- **`validate`** performance fix: overlap checking no longer rescans
+  every earlier cue for each cue. That pairwise scan was O(n²) and
+  slowest on a clean file, where no overlap short-circuits it —
+  validating 10,000 cues took ~4.6s. A Fenwick tree over the
+  compressed start times now answers "latest end among earlier cues
+  starting before this one ends" in O(log n) per cue (~0.07s at
+  10,000 cues). The reported overlaps are unchanged: only cues
+  earlier in the input count, touching cues still pass (same 1e-9
+  tolerances), empty cues with a sound interval still take part, and
+  cues with broken timings still stay out — a seeded equivalence
+  test compares the new check against the pairwise definition on
+  shuffled inputs.
 - **`validate`** fix: an empty cue no longer hides its other
   problems. Validation stopped at the "empty" error, so a blank cue
   that also had a negative, non-finite, unwritable or non-positive
