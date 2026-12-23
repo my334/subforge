@@ -111,7 +111,7 @@ subforge burn lecture.mp4 lecture.srt lecture.hardsub.mp4
 | `shift` | Move all cue timings by a number of seconds |
 | `clean` | Remove HTML/ASS tags, drop empty cues, repair overlaps |
 | `info` | Print cue count, duration and average cue length |
-| `validate` | Report overlaps, timing problems and reading-speed issues |
+| `validate` | Report overlaps, out-of-order cues, timing problems and reading-speed issues |
 | `split` | Split over-long cues at sentence and word boundaries with proportional timing |
 | `fps` | Retime subtitles between frame rates (e.g. 25 → 23.976) |
 | `extract-audio` | Use ffmpeg to extract 16 kHz mono WAV audio |

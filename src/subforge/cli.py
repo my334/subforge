@@ -527,7 +527,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-duration", type=float, default=5.0, help="Seconds; 0 disables the duration rule")
     p.set_defaults(func=cmd_split)
 
-    p = sub.add_parser("validate", help="Check subtitles for overlaps, timing and readability problems")
+    p = sub.add_parser("validate", help="Check subtitles for overlaps, ordering, timing and readability problems")
     p.add_argument("input", type=Path)
     p.add_argument("--max-chars-per-line", type=int, default=42)
     p.add_argument("--max-cps", type=float, default=21.0, help="Max reading speed in chars/second")

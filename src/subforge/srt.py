@@ -951,7 +951,10 @@ def validate_cues(
     (markup stripped, entities decoded), and a cue with no visible
     text is an empty-cue error. A cue can carry several issues at
     once: an empty cue with a broken timing reports both errors,
-    instead of hiding the timing problem behind the empty one.
+    instead of hiding the timing problem behind the empty one. A cue
+    that starts before the previous usable cue is an out-of-order
+    warning: subtitle files are expected in chronological order, and
+    ``clean`` sorts them, so validate should say when that is needed.
     """
 
     if max_chars_per_line <= 0:
@@ -985,6 +988,9 @@ def validate_cues(
 
     issues: list[dict] = []
     cues = list(cues)
+    # Start time of the previous cue with a usable interval, for the
+    # out-of-order check in the loop below.
+    prev_start: float | None = None
     # Overlap tracking: a cue overlaps an earlier one exactly when some
     # earlier cue starts before this one ends and ends after this one
     # starts, so among earlier cues starting early enough only the
@@ -1099,6 +1105,21 @@ def validate_cues(
         # pairwise check used, so touching cues still pass.
         if cue.start < latest_end_starting_before(cue.end - 1e-9) - 1e-9:
             add("warning", "overlap", "overlaps another cue")
+        # Chronological order is part of the format, not a style
+        # choice: players and upload pipelines expect cues sorted by
+        # start time, and a file whose cues run 10s, 0s, 3s used to
+        # validate as "OK, no issues" even though clean would
+        # silently reorder it. Flag each descent against the
+        # previous usable cue (the same cues that join the overlap
+        # tracking below: broken timings already carry their own
+        # error and must not become the baseline, an empty cue with
+        # a sound interval still counts). Equal starts are not out
+        # of order — simultaneous cues are legitimate and the
+        # overlap warning already covers them — and the 1e-9
+        # tolerance matches the overlap check.
+        if prev_start is not None and cue.start < prev_start - 1e-9:
+            add("warning", "out_of_order", "starts before the previous cue")
+        prev_start = cue.start
         # Only cues that reach this point join the overlap tracking:
         # their interval is finite, writable and positive, so it can
         # really collide with another cue's. That now includes empty

@@ -372,6 +372,75 @@ class SubtitleTests(unittest.TestCase):
         )
         self.assertIn("overlap", {i["kind"] for i in reversed_overlap})
 
+    def test_validate_flags_out_of_order_cues(self):
+        # Cues are expected in chronological order, but a file running
+        # 10s, 0s used to validate clean as long as nothing overlapped,
+        # even though clean would silently reorder it. Each cue that
+        # starts before the previous usable cue is a warning.
+        issues = validate_cues(
+            [Cue(start=10.0, end=12.0, text="later"), Cue(start=0.0, end=2.0, text="earlier")]
+        )
+        self.assertEqual(
+            [(i["cue"], i["level"], i["kind"]) for i in issues],
+            [(2, "warning", "out_of_order")],
+        )
+        # Only the descent is flagged: once the order recovers, later
+        # cues in step with their predecessor pass again, while a
+        # steadily descending file flags every step down.
+        recovered = validate_cues(
+            [
+                Cue(start=10.0, end=12.0, text="later"),
+                Cue(start=0.0, end=2.0, text="earlier"),
+                Cue(start=3.0, end=4.0, text="next"),
+            ]
+        )
+        self.assertEqual(
+            [i["cue"] for i in recovered if i["kind"] == "out_of_order"], [2]
+        )
+        descending = validate_cues(
+            [
+                Cue(start=10.0, end=12.0, text="a"),
+                Cue(start=8.0, end=9.0, text="b"),
+                Cue(start=5.0, end=6.0, text="c"),
+            ]
+        )
+        self.assertEqual(
+            [i["cue"] for i in descending if i["kind"] == "out_of_order"], [2, 3]
+        )
+        # Sorted cues pass, and equal starts are not out of order
+        # (simultaneous cues are legitimate; overlap covers them).
+        self.assertEqual(
+            validate_cues(
+                [Cue(start=0.0, end=2.0, text="a"), Cue(start=2.0, end=4.0, text="b")]
+            ),
+            [],
+        )
+        simultaneous = validate_cues(
+            [Cue(start=0.0, end=2.0, text="a"), Cue(start=0.0, end=2.0, text="b")]
+        )
+        self.assertNotIn("out_of_order", {i["kind"] for i in simultaneous})
+        # A cue with a broken timing carries its own error and does
+        # not become the baseline: the cue after it is still compared
+        # with the last usable cue. An empty cue with a sound interval
+        # does count, like it does for overlaps.
+        broken_between = validate_cues(
+            [
+                Cue(start=10.0, end=12.0, text="later"),
+                Cue(start=float("nan"), end=3.0, text="broken"),
+                Cue(start=0.0, end=2.0, text="earlier"),
+            ]
+        )
+        self.assertIn(
+            (3, "out_of_order"), {(i["cue"], i["kind"]) for i in broken_between}
+        )
+        empty_late = validate_cues(
+            [Cue(start=10.0, end=12.0, text="later"), Cue(start=0.0, end=2.0, text="")]
+        )
+        self.assertEqual(
+            {(i["cue"], i["kind"]) for i in empty_late},
+            {(2, "empty"), (2, "out_of_order")},
+        )
+
     def test_validate_empty_cue_does_not_hide_timing_errors(self):
         # An empty cue used to stop validation at its "empty" error,
         # so a blank cue that also had a broken timing reported only

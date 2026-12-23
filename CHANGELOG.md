@@ -4,6 +4,17 @@ All notable changes to SubForge are documented here.
 
 ## Unreleased
 
+- **`validate`** now flags out-of-order cues. Chronological order is
+  part of the format — players and upload pipelines expect cues
+  sorted by start time — but a file whose cues ran 10s, 0s, 3s
+  validated as "OK, no issues" as long as nothing overlapped, even
+  though `clean` would silently reorder it. Each cue that starts
+  before the previous usable cue is now an `out_of_order` warning
+  (so `--strict` catches it too). Equal starts are not flagged —
+  simultaneous cues are legitimate and the overlap warning covers
+  them — and a cue with a broken timing keeps its own error without
+  becoming the comparison baseline, while an empty cue with a sound
+  interval still counts, as it does for overlaps.
 - **`validate`** performance fix: overlap checking no longer rescans
   every earlier cue for each cue. That pairwise scan was O(n²) and
   slowest on a clean file, where no overlap short-circuits it —
