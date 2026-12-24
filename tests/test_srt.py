@@ -46,6 +46,18 @@ class SubtitleTests(unittest.TestCase):
         self.assertEqual(len(cues), 1)
         self.assertEqual(cues[0].text, "Hello world")
         self.assertEqual(cues[0].start, 1.0)
+        # With a second cue after a blank line, splitting the header
+        # off at that first blank line used to discard the whole
+        # first cue (and any header metadata before it changed
+        # nothing); a timing line ends the header just as a blank
+        # line does, so both cues survive.
+        cues = parse_vtt(
+            "WEBVTT\nKind: captions\n"
+            "00:00:01.000 --> 00:00:02.000\nFirst\n\n"
+            "00:00:03.000 --> 00:00:04.000\nSecond\n"
+        )
+        self.assertEqual([cue.text for cue in cues], ["First", "Second"])
+        self.assertEqual(cues[0].start, 1.0)
 
     def test_vtt_round_trip(self):
         cues = parse_srt(SAMPLE_SRT)

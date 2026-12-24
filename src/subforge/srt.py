@@ -293,16 +293,27 @@ def parse_vtt(text: str) -> list[Cue]:
 
     text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
     if text.startswith("WEBVTT"):
-        # Drop the header line (and optional header metadata lines up to the
-        # first blank line) before the generic block parser sees it.
-        parts = re.split(r"\n\s*\n", text, maxsplit=1)
-        if len(parts) == 2:
-            text = parts[1]
+        # Drop the header line and any header metadata lines. The
+        # metadata ends at the first blank line — but a file missing
+        # that blank line puts the first cue right after the header,
+        # and splitting at the first blank line in the file then
+        # discarded that whole first cue along with the header (the
+        # single-cue case survived only because there was no blank
+        # line to split at). A timing line before any blank line
+        # therefore ends the header too: everything from it on is
+        # cues. Lines between the header and that timing line are
+        # metadata or a cue identifier, neither of which is kept.
+        rest = text.split("\n")[1:]
+        for i, line in enumerate(rest):
+            if not line.strip():
+                rest = rest[i + 1 :]
+                break
+            if _TIMING_RE.match(line.strip()):
+                rest = rest[i:]
+                break
         else:
-            # No blank line after the header: drop just the header line
-            # instead of discarding the whole file, so a cue that follows
-            # the header directly is still parsed.
-            text = text.split("\n", 1)[1] if "\n" in text else ""
+            rest = []
+        text = "\n".join(rest)
 
     cues: list[Cue] = []
     for lines in _parse_blocks(text):
