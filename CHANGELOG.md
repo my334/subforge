@@ -4,6 +4,25 @@ All notable changes to SubForge are documented here.
 
 ## Unreleased
 
+- **`convert`** fix: writing WebVTT now escapes literal `&`, `<` and
+  `>` in dialogue. WebVTT payloads are markup, so a bare `<` starts
+  a tag: an SRT cue reading `5 < 10 > 3` converted to `.vtt` was
+  read back by real WebVTT readers (ffmpeg) as `5  3`, and
+  `Tom <3 Jerry & friends` lost everything from the `<` on, even
+  though `clean` deliberately preserves such literal text. Stray
+  characters are now written as entities (`&lt;`, `&gt;`, `&amp;` —
+  which also covers a literal `-->` in dialogue, not allowed in a
+  payload), while real tags (`<i>`, karaoke timestamp tags) and
+  entities already in the text pass through without
+  double-escaping.
+- **parser** fix: a WebVTT file missing the blank line after the
+  `WEBVTT` header no longer loses its first cue. The header was
+  split off at the first blank line in the file, so when the first
+  cue followed the header (or its metadata lines) directly, that
+  whole cue was discarded along with the header whenever a later
+  blank line existed; only a single-cue file survived, because
+  there was no blank line to split at. A timing line now ends the
+  header just as a blank line does.
 - **`validate`** now flags out-of-order cues. Chronological order is
   part of the format — players and upload pipelines expect cues
   sorted by start time — but a file whose cues ran 10s, 0s, 3s

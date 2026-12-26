@@ -379,11 +379,38 @@ def write_srt(cues: Iterable[Cue]) -> str:
     return "\n\n".join(blocks) + ("\n" if blocks else "")
 
 
+_VTT_TOKEN_RE = re.compile(
+    r"(&(?:#\d+|#[xX][0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]+);"
+    r"|</?[A-Za-z][^>]*>|<(?:\d+:)?\d+:\d+[,.]\d+>|\{\\[^}]+\})|([&<>])"
+)
+
+
+def _escape_vtt_text(text: str) -> str:
+    """Escape literal &, < and > in cue text for a WebVTT payload.
+
+    WebVTT payloads are markup: a bare "<" starts a tag, so dialogue
+    that merely contains angle brackets — "5 < 10 > 3", "Tom <3
+    Jerry" — was written out verbatim and real WebVTT readers ate
+    everything from the "<" to the next ">" (ffmpeg reads the first
+    example back as "5  3"), even though clean_text deliberately
+    preserves such literal text. A bare "-->" in dialogue is not
+    allowed in a payload either. Escaping the stray characters as
+    entities keeps them visible, while real tags ("<i>", a karaoke
+    timestamp tag) and entities already in the text ("&amp;",
+    "&lt;") pass through untouched instead of being double-escaped.
+    """
+
+    escapes = {"&": "&amp;", "<": "&lt;", ">": "&gt;"}
+    return _VTT_TOKEN_RE.sub(
+        lambda match: match.group(1) or escapes[match.group(2)], text
+    )
+
+
 def write_vtt(cues: Iterable[Cue]) -> str:
     blocks = ["WEBVTT"]
     for cue in cues:
         blocks.append(
-            f"{format_timestamp(cue.start, vtt=True)} --> {format_timestamp(cue.end, vtt=True)}\n{_writable_text(cue.text)}"
+            f"{format_timestamp(cue.start, vtt=True)} --> {format_timestamp(cue.end, vtt=True)}\n{_escape_vtt_text(_writable_text(cue.text))}"
         )
     return "\n\n".join(blocks) + "\n"
 

@@ -67,6 +67,32 @@ class SubtitleTests(unittest.TestCase):
         self.assertEqual(len(parsed), 2)
         self.assertEqual(parsed[1].text, "Second line")
 
+    def test_write_vtt_escapes_literal_angle_brackets(self):
+        # WebVTT payloads are markup: a bare "<" starts a tag, so
+        # dialogue like "5 < 10 > 3" written verbatim was read back
+        # by real WebVTT readers (ffmpeg) as "5  3", and "Tom <3
+        # Jerry & friends" lost everything from the "<" on. Stray
+        # &, < and > (the last also covers a literal "-->") are now
+        # escaped as entities, while real tags and entities already
+        # in the text pass through without double-escaping.
+        cues = [
+            Cue(start=1.0, end=2.0, text="score 5 < 10 > 3"),
+            Cue(start=3.0, end=4.0, text="Tom <3 Jerry & friends --> home"),
+            Cue(start=5.0, end=6.0, text="Hello <i>world</i> &amp; &lt;tag&gt;"),
+        ]
+        vtt = write_vtt(cues)
+        self.assertIn("score 5 &lt; 10 &gt; 3", vtt)
+        self.assertIn("Tom &lt;3 Jerry &amp; friends --&gt; home", vtt)
+        self.assertIn("Hello <i>world</i> &amp; &lt;tag&gt;", vtt)
+        self.assertEqual(
+            [clean_text(cue.text) for cue in parse_vtt(vtt)],
+            [
+                "score 5 < 10 > 3",
+                "Tom <3 Jerry & friends --> home",
+                "Hello world & <tag>",
+            ],
+        )
+
     def test_shift_drops_finished_cues(self):
         cues = parse_srt(SAMPLE_SRT)
         shifted = shift_cues(cues, -2.0)
