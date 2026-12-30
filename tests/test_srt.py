@@ -93,6 +93,50 @@ class SubtitleTests(unittest.TestCase):
             ],
         )
 
+    def test_write_srt_translates_vtt_only_markup(self):
+        # WebVTT-only markup has no meaning in SRT: a converted
+        # YouTube-style cue used to carry its karaoke timestamp tag
+        # and "<c.highlight>" class tag into the .srt file, where
+        # players showed them as literal dialogue. Those tags (and
+        # <lang>/<ruby>/<rt>) are dropped keeping the dialogue, a
+        # voice tag becomes a "Speaker: " prefix so the speaker is
+        # not lost, and markup both formats share ("<i>") plus
+        # literal tag-like text ("<3", "<12:30>", "{laughs}") and
+        # an ASS position override SRT players honour all survive.
+        # Writing the same cues back to WebVTT keeps the VTT markup.
+        cues = parse_vtt(
+            "WEBVTT\n\n"
+            "00:00:01.000 --> 00:00:03.000\n"
+            "<v Alice>Hello <00:00:02.000><i>world</i></v>\n\n"
+            "00:00:04.000 --> 00:00:05.000\n"
+            "<c.highlight>again</c> <lang en>hi</lang> <3 {laughs} "
+            "meet at <12:30>\n\n"
+            "00:00:06.000 --> 00:00:07.000\n"
+            "<v.loud Bob>Bob: already prefixed</v>\n"
+        )
+        srt = write_srt(cues)
+        self.assertIn("Alice: Hello <i>world</i>", srt)
+        self.assertIn("again hi <3 {laughs} meet at <12:30>", srt)
+        self.assertIn("Bob: already prefixed", srt)
+        self.assertNotIn("<v", srt)
+        self.assertNotIn("<00:00:02.000>", srt)
+        self.assertNotIn("<c.highlight>", srt)
+        self.assertNotIn("<lang", srt)
+        self.assertIn(r"{\an8}Top", write_srt([Cue(0, 1, r"{\an8}Top")]))
+        vtt = write_vtt(cues)
+        self.assertIn("<v Alice>Hello <00:00:02.000>", vtt)
+        self.assertIn("<c.highlight>again</c>", vtt)
+
+    def test_write_vtt_drops_ass_overrides(self):
+        # The mirror case: an ASS override block ("{\an8}") is not
+        # WebVTT markup, so writing it out verbatim showed it as
+        # literal dialogue in WebVTT players. It is dropped, while a
+        # literal brace phrase ("{laughs}") and real WebVTT tags
+        # stay.
+        vtt = write_vtt([Cue(0, 1, r"{\an8}Top {laughs} <i>ital</i>")])
+        self.assertIn("Top {laughs} <i>ital</i>", vtt)
+        self.assertNotIn(r"{\an8}", vtt)
+
     def test_shift_drops_finished_cues(self):
         cues = parse_srt(SAMPLE_SRT)
         shifted = shift_cues(cues, -2.0)

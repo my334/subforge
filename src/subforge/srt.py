@@ -417,11 +417,54 @@ def _writable_text(text: str) -> str:
     return "\n".join(line for line in text.strip().splitlines() if line.strip())
 
 
+_VTT_VOICE_RE = re.compile(r"<v(?:\.[^>\s]+)?(?:\s+([^>]*?))?\s*>", re.IGNORECASE)
+_VTT_ONLY_TAG_RE = re.compile(
+    r"<(?:\d+:)?\d+:\d+[,.]\d+>"
+    r"|</?(?:c|lang|ruby|rt)(?:\.[^>\s]+)?(?:\s[^>]*)?>"
+    r"|</v\s*>",
+    re.IGNORECASE,
+)
+
+
+def _srt_text(text: str) -> str:
+    """Translate cue text for an SRT payload.
+
+    WebVTT-only markup has no meaning in SRT, so it used to be
+    written out verbatim and shown as literal dialogue downstream
+    (ffmpeg reads a converted YouTube-style cue back with the
+    karaoke timestamp tag and the "<c.highlight>" tag still in the
+    text). Timestamp, class, language and ruby tags are dropped,
+    keeping the dialogue they wrapped; a voice tag becomes the
+    "Speaker: " prefix SRT has no field for, so the speaker is not
+    lost with the tag. Markup both formats share ("<i>", "<b>",
+    "<font>") and literal text that merely looks tag-like ("<3",
+    "<12:30>", "{laughs}") pass through untouched, as does an ASS
+    override ("{\\an8}"), which SRT players do honour for position.
+    """
+
+    def voice_prefix(match: re.Match) -> str:
+        speaker = html.unescape((match.group(1) or "").strip())
+        if not speaker:
+            return ""
+        following = match.string[match.end() :].lstrip()
+        if following.startswith(f"{speaker}:"):
+            return ""
+        lead = (
+            " "
+            if match.start() > 0 and not match.string[match.start() - 1].isspace()
+            else ""
+        )
+        return f"{lead}{speaker}: "
+
+    text = _VTT_VOICE_RE.sub(voice_prefix, text)
+    return _VTT_ONLY_TAG_RE.sub("", text)
+
+
 def write_srt(cues: Iterable[Cue]) -> str:
     blocks = []
     for i, cue in enumerate(cues, start=1):
         blocks.append(
-            f"{i}\n{format_timestamp(cue.start)} --> {format_timestamp(cue.end)}\n{_writable_text(cue.text)}"
+            f"{i}\n{format_timestamp(cue.start)} --> {format_timestamp(cue.end)}\n{_writable_text(_srt_text(_writable_text(cue.text)))}"
         )
     return "\n\n".join(blocks) + ("\n" if blocks else "")
 
@@ -445,8 +488,13 @@ def _escape_vtt_text(text: str) -> str:
     entities keeps them visible, while real tags ("<i>", a karaoke
     timestamp tag) and entities already in the text ("&amp;",
     "&lt;") pass through untouched instead of being double-escaped.
+    An ASS override block ("{\\an8}", "{\\pos(10,20)}") is dropped
+    first: WebVTT has no such markup, so it used to be written out
+    verbatim and shown as literal dialogue, while a literal brace
+    phrase ("{laughs}", no backslash) is dialogue and stays.
     """
 
+    text = re.sub(r"\{\\[^}]+\}", "", text)
     escapes = {"&": "&amp;", "<": "&lt;", ">": "&gt;"}
     return _VTT_TOKEN_RE.sub(
         lambda match: match.group(1) or escapes[match.group(2)], text
