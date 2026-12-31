@@ -417,13 +417,42 @@ def _writable_text(text: str) -> str:
     return "\n".join(line for line in text.strip().splitlines() if line.strip())
 
 
-_VTT_VOICE_RE = re.compile(r"<v(?:\.[^>\s]+)?(?:\s+([^>]*?))?\s*>", re.IGNORECASE)
+_VTT_VOICE_RE = re.compile(
+    r"<v(?:\.[^>\s]+)?(?:\s+([^>]*?))?\s*>(?:[^\S\n]*\n[^\S\n]*)*",
+    re.IGNORECASE,
+)
+# The trailing group eats line breaks right after a voice tag (the
+# ones _block_breaks just made from a "<p>" opening the speech, or a
+# real newline in the source): the "Speaker: " prefix that replaces
+# the tag belongs on the dialogue's line, not alone on its own.
 _VTT_ONLY_TAG_RE = re.compile(
     r"<(?:\d+:)?\d+:\d+[,.]\d+>"
     r"|</?(?:c|lang|ruby|rt)(?:\.[^>\s]+)?(?:\s[^>]*)?>"
     r"|</v\s*>",
     re.IGNORECASE,
 )
+
+
+def _block_breaks(text: str) -> str:
+    """Turn HTML block tags ("<br>", "<p>", "<div>", ...) into breaks.
+
+    Neither SRT nor WebVTT has block markup, so an HTML-ish export's
+    "<p>para one</p><p>para two</p>" used to be written out verbatim
+    by both writers and downstream readers dropped the tags and
+    glued the paragraphs together ("para onepara two", verified
+    with ffmpeg) — the same gluing clean_text already avoids by
+    treating block tags as line breaks. A real newline is the break
+    both payload formats do have. Spaces hugging a break are HTML
+    whitespace, not dialogue, so they go with it; an escaped tag
+    ("&lt;p&gt;") is literal text and is untouched. Callers run
+    _writable_text afterwards to collapse the blank lines a pair of
+    block tags can leave behind.
+    """
+
+    if not _BLOCK_TAG_RE.search(text):
+        return text
+    text = _BLOCK_TAG_RE.sub("\n", text)
+    return re.sub(r"[^\S\n]+\n|\n[^\S\n]+", "\n", text)
 
 
 def _srt_text(text: str) -> str:
@@ -436,10 +465,12 @@ def _srt_text(text: str) -> str:
     text). Timestamp, class, language and ruby tags are dropped,
     keeping the dialogue they wrapped; a voice tag becomes the
     "Speaker: " prefix SRT has no field for, so the speaker is not
-    lost with the tag. Markup both formats share ("<i>", "<b>",
-    "<font>") and literal text that merely looks tag-like ("<3",
-    "<12:30>", "{laughs}") pass through untouched, as does an ASS
-    override ("{\\an8}"), which SRT players do honour for position.
+    lost with the tag, and HTML block tags become the line breaks
+    they meant (see _block_breaks). Markup both formats share
+    ("<i>", "<b>", "<font>") and literal text that merely looks
+    tag-like ("<3", "<12:30>", "{laughs}") pass through untouched,
+    as does an ASS override ("{\\an8}"), which SRT players do
+    honour for position.
     """
 
     def voice_prefix(match: re.Match) -> str:
@@ -456,7 +487,7 @@ def _srt_text(text: str) -> str:
         )
         return f"{lead}{speaker}: "
 
-    text = _VTT_VOICE_RE.sub(voice_prefix, text)
+    text = _VTT_VOICE_RE.sub(voice_prefix, _block_breaks(text))
     return _VTT_ONLY_TAG_RE.sub("", text)
 
 
@@ -491,10 +522,13 @@ def _escape_vtt_text(text: str) -> str:
     An ASS override block ("{\\an8}", "{\\pos(10,20)}") is dropped
     first: WebVTT has no such markup, so it used to be written out
     verbatim and shown as literal dialogue, while a literal brace
-    phrase ("{laughs}", no backslash) is dialogue and stays.
+    phrase ("{laughs}", no backslash) is dialogue and stays. HTML
+    block tags become real line breaks first too (see
+    _block_breaks): WebVTT has no "<p>" either, so readers dropped
+    the tags and glued the paragraphs together.
     """
 
-    text = re.sub(r"\{\\[^}]+\}", "", text)
+    text = re.sub(r"\{\\[^}]+\}", "", _block_breaks(text))
     escapes = {"&": "&amp;", "<": "&lt;", ">": "&gt;"}
     return _VTT_TOKEN_RE.sub(
         lambda match: match.group(1) or escapes[match.group(2)], text
@@ -504,8 +538,15 @@ def _escape_vtt_text(text: str) -> str:
 def write_vtt(cues: Iterable[Cue]) -> str:
     blocks = ["WEBVTT"]
     for cue in cues:
+        # _writable_text runs after escaping, not before: dropping an
+        # ASS override that sat on its own line ("a\n{\\an8}\nb") or
+        # turning block tags into breaks can leave a blank line
+        # inside the payload, and a blank line ends the cue block —
+        # reading the file back silently lost everything after it.
+        # Escaping never creates dialogue, so collapsing blank lines
+        # afterwards loses nothing and keeps the round trip intact.
         blocks.append(
-            f"{format_timestamp(cue.start, vtt=True)} --> {format_timestamp(cue.end, vtt=True)}\n{_escape_vtt_text(_writable_text(cue.text))}"
+            f"{format_timestamp(cue.start, vtt=True)} --> {format_timestamp(cue.end, vtt=True)}\n{_writable_text(_escape_vtt_text(cue.text))}"
         )
     return "\n\n".join(blocks) + "\n"
 

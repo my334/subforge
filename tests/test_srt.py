@@ -136,6 +136,63 @@ class SubtitleTests(unittest.TestCase):
         vtt = write_vtt([Cue(0, 1, r"{\an8}Top {laughs} <i>ital</i>")])
         self.assertIn("Top {laughs} <i>ital</i>", vtt)
         self.assertNotIn(r"{\an8}", vtt)
+        # An override alone on a line must not leave a blank line in
+        # the payload: a blank line ends the cue block, so reading
+        # the file back used to lose everything after it.
+        vtt = write_vtt([Cue(0, 1, "line one\n{\\an8}\nline two")])
+        self.assertEqual(parse_vtt(vtt)[0].text, "line one\nline two")
+
+    def test_writers_turn_block_tags_into_line_breaks(self):
+        # Neither SRT nor WebVTT has HTML block markup, so an
+        # HTML-ish export's "<p>para one</p><p>para two</p>" used to
+        # be written out verbatim by both writers and readers dropped
+        # the tags and glued the paragraphs together ("para onepara
+        # two"). Block tags become the real line breaks they meant,
+        # like clean_text already treats them; shared inline markup
+        # ("<i>"), WebVTT voice tags and escaped block tags
+        # ("&lt;p&gt;") are untouched, and a voice tag opening a
+        # paragraph still lands its "Speaker: " prefix on the
+        # dialogue's line in SRT.
+        cues = [
+            Cue(0, 2, "<p>para one</p><p>para two</p>"),
+            Cue(2, 4, "line one<br>line <i>two</i>"),
+            Cue(4, 6, "<v Alice><p>Hello</p><p>world</p></v>"),
+            Cue(6, 8, "a &lt;p&gt; b"),
+        ]
+        srt = write_srt(cues)
+        self.assertIn("para one\npara two", srt)
+        self.assertIn("line one\nline <i>two</i>", srt)
+        self.assertIn("Alice: Hello\nworld", srt)
+        self.assertIn("a &lt;p&gt; b", srt)
+        self.assertNotIn("<p>", srt)
+        self.assertNotIn("<br>", srt)
+        vtt = write_vtt(cues)
+        self.assertIn("para one\npara two", vtt)
+        self.assertIn("line one\nline <i>two</i>", vtt)
+        self.assertIn("<v Alice>", vtt)
+        self.assertIn("Hello\nworld", vtt)
+        self.assertIn("a &lt;p&gt; b", vtt)
+        self.assertNotIn("<p>", vtt)
+        self.assertNotIn("<br>", vtt)
+        # Both outputs read back with every line intact.
+        self.assertEqual(
+            [cue.text for cue in parse_srt(srt)],
+            [
+                "para one\npara two",
+                "line one\nline <i>two</i>",
+                "Alice: Hello\nworld",
+                "a &lt;p&gt; b",
+            ],
+        )
+        self.assertEqual(
+            [clean_text(cue.text) for cue in parse_vtt(vtt)],
+            [
+                "para one\npara two",
+                "line one\nline two",
+                "Hello\nworld",
+                "a <p> b",
+            ],
+        )
 
     def test_shift_drops_finished_cues(self):
         cues = parse_srt(SAMPLE_SRT)
