@@ -570,6 +570,43 @@ def write_txt(cues: Iterable[Cue]) -> str:
     return "\n".join(lines) + ("\n" if lines else "")
 
 
+_VTT_TIMESTAMP_TAG_RE = re.compile(
+    r"<((?:[0-9]{2,}:)?[0-5][0-9]:[0-5][0-9]\.[0-9]{3})>"
+)
+
+
+def _retime_vtt_tags(
+    cue: Cue, start: float, end: float, *, offset: float = 0.0, factor: float = 1.0
+) -> str:
+    """Move absolute WebVTT karaoke timestamps along with their cue."""
+
+    if "<" not in cue.text or (offset == 0 and factor == 1):
+        return cue.text
+
+    # Compare at the writer's precision. A negative shift can clip tags
+    # at zero, and scaling can round distinct tags to the same millisecond.
+    # Drop only those markers, leaving the words in place.
+    previous_ms = round(start * 1000)
+    end_ms = round(end * 1000)
+
+    def retime(match: re.Match[str]) -> str:
+        nonlocal previous_ms
+        try:
+            original = parse_timestamp(match.group(1))
+        except ValueError:
+            return match.group(0)
+        if not cue.start < original < cue.end:
+            return match.group(0)
+        timestamp = original * factor + offset
+        ms = round(timestamp * 1000)
+        if not previous_ms < ms < end_ms:
+            return ""
+        previous_ms = ms
+        return f"<{format_timestamp(timestamp, vtt=True)}>"
+
+    return _VTT_TIMESTAMP_TAG_RE.sub(retime, cue.text)
+
+
 def shift_cues(cues: Iterable[Cue], offset_seconds: float) -> list[Cue]:
     """Return cues shifted by offset_seconds; cues ending before 0 are dropped."""
 
@@ -603,7 +640,9 @@ def shift_cues(cues: Iterable[Cue], offset_seconds: float) -> list[Cue]:
             raise ValueError("shifted timings are too large to write as timestamps")
         if end <= 0:
             continue
-        shifted.append(replace(cue, start=max(0.0, start), end=end))
+        start = max(0.0, start)
+        text = _retime_vtt_tags(cue, start, end, offset=offset_seconds)
+        shifted.append(replace(cue, start=start, end=end, text=text))
     return shifted
 
 
@@ -745,7 +784,8 @@ def scale_cues(cues: Iterable[Cue], factor: float) -> list[Cue]:
             # converting it to integer milliseconds, so the scaled
             # cue still could not be written out.
             raise ValueError("scaled timings are too large to write as timestamps")
-        scaled.append(replace(cue, start=start, end=end))
+        text = _retime_vtt_tags(cue, start, end, factor=factor)
+        scaled.append(replace(cue, start=start, end=end, text=text))
     return scaled
 
 

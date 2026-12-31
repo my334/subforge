@@ -4,6 +4,10 @@ All notable changes to SubForge are documented here.
 
 ## Unreleased
 
+- **`shift` and `fps`** now retime WebVTT karaoke tags with their cue.
+  Moving a cue five seconds later also moves `<00:11.000>` to
+  `<00:00:16.000>`. If clipping or millisecond rounding leaves no
+  room for a marker, its words still appear in the output.
 - **parser** fix: a WebVTT `NOTE` comment missing the blank line
   after it no longer loses the following cue. The comment and the
   next cue landed in the same block, and skipping that block

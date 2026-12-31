@@ -201,6 +201,43 @@ class SubtitleTests(unittest.TestCase):
         self.assertEqual(shifted[0].start, 0.0)
         self.assertEqual(shifted[0].end, 1.5)
 
+    def test_shift_retimes_vtt_timestamp_tags(self):
+        text = "one <00:11.000><i>two</i> <00:00:12.500>three"
+        cues = parse_vtt(f"WEBVTT\n\n00:10.000 --> 00:14.000\n{text}\n")
+        shifted = parse_vtt(write_vtt(shift_cues(cues, 5.0)))
+        self.assertEqual((shifted[0].start, shifted[0].end), (15.0, 19.0))
+        self.assertEqual(
+            shifted[0].text, "one <00:00:16.000><i>two</i> <00:00:17.500>three"
+        )
+        self.assertEqual(cues[0].text, text)
+
+    def test_shift_clips_vtt_timestamps_but_keeps_words(self):
+        cue = Cue(1.0, 5.0, "A <00:01.500>B <00:02.000>C <00:03.250>D")
+        shifted = shift_cues([cue], -2.0)
+        self.assertEqual(shifted, [Cue(0.0, 3.0, "A B C <00:00:01.250>D")])
+
+    def test_scale_retimes_vtt_timestamp_tags(self):
+        cue = Cue(10.0, 14.0, "one <00:11.000>two <00:00:12.500>three")
+        scaled = parse_vtt(write_vtt(scale_cues([cue], 24 / 30)))
+        self.assertEqual(
+            scaled, [Cue(8.0, 11.2, "one <00:00:08.800>two <00:00:10.000>three")]
+        )
+
+    def test_scale_uses_written_milliseconds_for_vtt_tag_order(self):
+        # At 3x speed these markers round to 0, 1, 1 and 3 ms. Only
+        # the first 1 ms tag fits strictly between start and end.
+        cue = Cue(0.0, 0.009, "a<00:00.001>b<00:00.002>c<00:00.004>d<00:00.008>e")
+        self.assertEqual(scale_cues([cue], 1 / 3)[0].text, "ab<00:00:00.001>cde")
+
+    def test_retiming_preserves_literal_text_and_noop_spelling(self):
+        text = "meet at <12:30> &lt;00:02.000&gt; <00:71.000> <b>hi</b>"
+        cue = Cue(0.0, 5.0, text)
+        self.assertEqual(shift_cues([cue], 1.0)[0].text, text)
+        self.assertEqual(scale_cues([cue], 2.0)[0].text, text)
+        tagged = Cue(0.0, 5.0, "one <00:02.000>two")
+        self.assertEqual(shift_cues([tagged], 0.0), [tagged])
+        self.assertEqual(scale_cues([tagged], 1.0), [tagged])
+
     def test_clean_removes_tags_and_repairs_overlap(self):
         cues = clean_cues(parse_srt(SAMPLE_SRT))
         self.assertEqual(cues[0].text, "Hello world.")
