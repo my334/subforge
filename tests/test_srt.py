@@ -194,6 +194,35 @@ class SubtitleTests(unittest.TestCase):
             ],
         )
 
+    def test_write_srt_decodes_entities(self):
+        # Entities are WebVTT/HTML markup: "&amp;" in a WebVTT cue
+        # means "&", but SRT has no entity mechanism, so a converted
+        # cue used to show "Tom &amp; Jerry" as literal dialogue in
+        # SRT players (ffmpeg converts the WebVTT cue to "Tom &
+        # Jerry" but keeps an SRT "&amp;" as-is). Entities now
+        # decode to the characters they meant, while an escaped tag
+        # ("&lt;p&gt;", also spelled with numeric entities) stays
+        # escaped — the decoded "<p>" is real markup SRT readers
+        # drop — an entity spelling out an ASS override does not
+        # become one, and an unknown entity stays literal text.
+        cues = parse_vtt(
+            "WEBVTT\n\n"
+            "00:00:01.000 --> 00:00:03.000\n"
+            "Tom &amp; Jerry &lt;3 &quot;hi&quot; 5 &lt; 10 &gt; 3\n\n"
+            "00:00:04.000 --> 00:00:05.000\n"
+            "a &lt;p&gt; b &lt;&#105;&gt;c &#123;\\an8}Top &foo;\n"
+        )
+        srt = write_srt(cues)
+        self.assertIn('Tom & Jerry <3 "hi" 5 < 10 > 3', srt)
+        self.assertIn(r"a &lt;p&gt; b &lt;i&gt;c &#123;\an8}Top &foo;", srt)
+        # The decoded dialogue reads back as the same visible text,
+        # and writing it to WebVTT again re-escapes what needs it.
+        self.assertEqual(
+            [clean_text(cue.text) for cue in parse_srt(srt)],
+            [clean_text(cue.text) for cue in cues],
+        )
+        self.assertIn("Tom &amp; Jerry &lt;3", write_vtt(parse_srt(srt)))
+
     def test_shift_drops_finished_cues(self):
         cues = parse_srt(SAMPLE_SRT)
         shifted = shift_cues(cues, -2.0)

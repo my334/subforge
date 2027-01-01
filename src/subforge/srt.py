@@ -455,6 +455,65 @@ def _block_breaks(text: str) -> str:
     return re.sub(r"[^\S\n]+\n|\n[^\S\n]+", "\n", text)
 
 
+_ENTITY_RE = re.compile(r"&(?:#\d+|#[xX][0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]+);")
+_ENTITY_TAG_AHEAD_RE = re.compile(
+    r"(?:/?[A-Za-z][^>]*>|!--(?:[^-]|-(?!->))*-->|![^>]*>|\?[^>]*\?>)"
+)
+
+
+def _decode_srt_entities(text: str) -> str:
+    """Decode HTML entities in cue text for an SRT payload.
+
+    Entities are WebVTT/HTML markup: "&amp;" in a WebVTT cue means
+    "&", but SRT has no entity mechanism, so writing the entity out
+    verbatim showed "Tom &amp; Jerry" as literal dialogue in SRT
+    players (ffmpeg converts the WebVTT cue to "Tom & Jerry" but
+    keeps an SRT "&amp;" as-is) — the same format-specific markup
+    _srt_text already translates for tags. Decoding is not quite
+    unconditional, though: an escaped tag ("&lt;p&gt;") must stay
+    escaped, because the decoded "<p>" is real markup SRT readers
+    drop, and an entity spelling out an ASS override
+    ("&#123;\\an8}") must not become one SRT players honour. The
+    tag/override checks run on entity-decoded context, so a tag
+    spelled with numeric entities ("&lt;&#105;&gt;") is caught too.
+    An unknown entity ("&foo;") is literal text and stays.
+    """
+
+    def decoded(segment: str) -> str:
+        return _ENTITY_RE.sub(lambda m: html.unescape(m.group(0)), segment)
+
+    def replace(match: re.Match) -> str:
+        entity = match.group(0)
+        value = html.unescape(entity)
+        if value == entity:
+            return entity
+        for i, char in enumerate(value):
+            if char not in "<>{}\\":
+                continue
+            before = decoded(match.string[max(0, match.start() - 200) : match.start()])
+            before += value[:i]
+            after = value[i + 1 :] + decoded(match.string[match.end() : match.end() + 200])
+            if char == "<" and _ENTITY_TAG_AHEAD_RE.match(after):
+                return entity
+            if char == ">" and re.search(
+                r"<(?:/?[A-Za-z][^>]*|!--(?:[^-]|-(?!->))*|![^>]*|\?[^>]*)$",
+                before,
+            ):
+                # The closing bracket of an escaped tag kept above
+                # ("&lt;p&gt;"): decoding only this half would leave
+                # the inconsistent "&lt;p>".
+                return entity
+            if char == "{" and re.match(r"\\[^}]*\}", after):
+                return entity
+            if char == "}" and re.search(r"\{\\[^}]*$", before):
+                return entity
+            if char == "\\" and before.endswith("{") and "}" in after:
+                return entity
+        return value
+
+    return _ENTITY_RE.sub(replace, text)
+
+
 def _srt_text(text: str) -> str:
     """Translate cue text for an SRT payload.
 
@@ -465,10 +524,12 @@ def _srt_text(text: str) -> str:
     text). Timestamp, class, language and ruby tags are dropped,
     keeping the dialogue they wrapped; a voice tag becomes the
     "Speaker: " prefix SRT has no field for, so the speaker is not
-    lost with the tag, and HTML block tags become the line breaks
-    they meant (see _block_breaks). Markup both formats share
-    ("<i>", "<b>", "<font>") and literal text that merely looks
-    tag-like ("<3", "<12:30>", "{laughs}") pass through untouched,
+    lost with the tag, HTML block tags become the line breaks
+    they meant (see _block_breaks), and HTML entities are decoded
+    to the characters they meant (see _decode_srt_entities).
+    Markup both formats share ("<i>", "<b>", "<font>") and literal
+    text that merely looks tag-like ("<3", "<12:30>", "{laughs}")
+    pass through untouched,
     as does an ASS override ("{\\an8}"), which SRT players do
     honour for position.
     """
@@ -488,7 +549,7 @@ def _srt_text(text: str) -> str:
         return f"{lead}{speaker}: "
 
     text = _VTT_VOICE_RE.sub(voice_prefix, _block_breaks(text))
-    return _VTT_ONLY_TAG_RE.sub("", text)
+    return _decode_srt_entities(_VTT_ONLY_TAG_RE.sub("", text))
 
 
 def write_srt(cues: Iterable[Cue]) -> str:
