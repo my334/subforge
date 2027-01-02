@@ -4,6 +4,45 @@ All notable changes to SubForge are documented here.
 
 ## Unreleased
 
+- **`clean` / TXT / ASS export** fix: a WebVTT voice tag's speaker
+  is no longer lost outside SRT output. `clean_text` stripped
+  `<v Alice>` like any inline tag, and since the TXT/ASS writers
+  export cleaned text and `split` pieces are cut from it, who
+  spoke vanished in every export except SRT, which already turned
+  the tag into a `Speaker: ` prefix. `clean_text` now makes that
+  prefix itself (dialogue already carrying it is not prefixed
+  twice), so cleaned cues, plain-text transcripts, ASS dialogue
+  and split pieces all keep the speaker. A voice tag wrapping no
+  dialogue (`<v Alice></v>`) adds no prefix — SRT output used to
+  manufacture a lone `Alice:` cue out of it, and such a cue still
+  counts as empty for `validate`.
+- **SRT export** fix: HTML entities in cue text are decoded
+  instead of written out as literal dialogue. Entities are
+  WebVTT/HTML markup (`&amp;` means `&`), but SRT has no entity
+  mechanism, so a converted cue showed `Tom &amp; Jerry` verbatim
+  in SRT players. Entities now decode to the characters they
+  meant, while an escaped tag (`&lt;p&gt;`, also spelled with
+  numeric entities) stays escaped — the decoded `<p>` is real
+  markup SRT readers drop — an entity spelling out an ASS
+  override does not become one, and an unknown entity stays
+  literal text.
+- **SRT / WebVTT export** fix: HTML block tags (`<p>`, `<br>`,
+  `<div>`, ...) become real line breaks instead of being written
+  out verbatim. Neither payload format has block markup, so
+  readers dropped the tags and glued the paragraphs together
+  (`para onepara two`); the break both formats do have is a
+  newline, which is what `clean` already made of them. Escaped
+  block tags (`&lt;p&gt;`) stay literal text.
+- **`convert`** fix: format-specific markup is translated instead
+  of emitted as dialogue. WebVTT-only tags (karaoke timestamp
+  tags, `<c.highlight>`, `<lang>`, `<ruby>`/`<rt>`) written into
+  an `.srt` file were shown as literal text by SRT players; they
+  are now dropped keeping the dialogue, and a voice tag becomes
+  a `Speaker: ` prefix so the speaker survives. In the other
+  direction an ASS override block (`{\an8}`) is dropped from
+  WebVTT output instead of showing as literal dialogue, while
+  markup both formats share (`<i>`) and literal tag-like text
+  (`<3`, `{laughs}`) pass through untouched.
 - **parser** fix: a WebVTT `NOTE` comment missing the blank line
   after it no longer loses the following cue. The comment and the
   next cue landed in the same block, and skipping that block

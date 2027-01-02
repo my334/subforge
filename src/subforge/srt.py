@@ -431,6 +431,47 @@ _VTT_ONLY_TAG_RE = re.compile(
     r"|</v\s*>",
     re.IGNORECASE,
 )
+_VOICE_SEGMENT_END_RE = re.compile(
+    r"</v\s*>|<v(?:\.[^>\s]+)?(?:\s[^>]*)?>", re.IGNORECASE
+)
+
+
+def _speaker_prefixes(text: str) -> str:
+    """Turn WebVTT voice tags into "Speaker: " prefixes.
+
+    Shared by the SRT writer and clean_text: SRT has no voice
+    field, and clean_text is what the TXT/ASS writers export and
+    split pieces are cut from, so a voice tag that simply
+    disappeared there lost who spoke in every export except SRT,
+    which already kept the speaker this way. A voice tag wrapping
+    no dialogue ("<v Alice></v>") adds no prefix: the SRT writer
+    used to manufacture a lone "Alice:" cue out of it, and in
+    clean_text the prefix would have turned an empty cue into a
+    non-empty one that validate and clean then keep. Dialogue
+    already starting with the prefix is not prefixed twice, even
+    when markup wraps the name ("<i>Alice:</i> ...").
+    """
+
+    def prefix(match: re.Match) -> str:
+        speaker = " ".join(html.unescape(match.group(1) or "").split())
+        if not speaker:
+            return ""
+        rest = match.string[match.end() :]
+        end = _VOICE_SEGMENT_END_RE.search(rest)
+        segment = rest[: end.start()] if end else rest
+        if not html.unescape(_TAG_RE.sub("", segment)).strip():
+            return ""
+        following = html.unescape(_TAG_RE.sub("", rest)).lstrip()
+        if following.startswith(f"{speaker}:"):
+            return ""
+        lead = (
+            " "
+            if match.start() > 0 and not match.string[match.start() - 1].isspace()
+            else ""
+        )
+        return f"{lead}{speaker}: "
+
+    return _VTT_VOICE_RE.sub(prefix, text)
 
 
 def _block_breaks(text: str) -> str:
@@ -534,21 +575,7 @@ def _srt_text(text: str) -> str:
     honour for position.
     """
 
-    def voice_prefix(match: re.Match) -> str:
-        speaker = html.unescape((match.group(1) or "").strip())
-        if not speaker:
-            return ""
-        following = match.string[match.end() :].lstrip()
-        if following.startswith(f"{speaker}:"):
-            return ""
-        lead = (
-            " "
-            if match.start() > 0 and not match.string[match.start() - 1].isspace()
-            else ""
-        )
-        return f"{lead}{speaker}: "
-
-    text = _VTT_VOICE_RE.sub(voice_prefix, _block_breaks(text))
+    text = _speaker_prefixes(_block_breaks(text))
     return _decode_srt_entities(_VTT_ONLY_TAG_RE.sub("", text))
 
 
@@ -682,10 +709,15 @@ def clean_text(text: str) -> str:
     Block-level tags ("<p>", "<div>", "<li>", ...) are line breaks for
     the same reason: "<p>line one</p><p>line two</p>" from an HTML-ish
     export used to clean to the single glued line "line oneline two".
-    Inline tags ("<i>", "<font>", "<v ...>") still just disappear.
+    Inline tags ("<i>", "<font>") still just disappear, but a voice
+    tag becomes a "Speaker: " prefix (see _speaker_prefixes): this
+    is the text the TXT/ASS writers export and split pieces are cut
+    from, so dropping the tag here lost who spoke everywhere except
+    SRT output, which already kept the speaker that way.
     """
 
     text = _BLOCK_TAG_RE.sub("\n", text)
+    text = _speaker_prefixes(text)
     text = _TAG_RE.sub("", text)
     text = html.unescape(text)
     lines = [" ".join(line.split()) for line in text.splitlines()]

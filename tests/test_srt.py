@@ -189,7 +189,7 @@ class SubtitleTests(unittest.TestCase):
             [
                 "para one\npara two",
                 "line one\nline two",
-                "Hello\nworld",
+                "Alice: Hello\nworld",
                 "a <p> b",
             ],
         )
@@ -315,6 +315,33 @@ class SubtitleTests(unittest.TestCase):
         self.assertEqual(clean_text("<P CLASS=\"x\">Hi</P>there"), "Hi\nthere")
         self.assertEqual(clean_text("a <i>styled</i> word"), "a styled word")
         self.assertEqual(clean_text("a&lt;p&gt;b"), "a<p>b")
+
+    def test_clean_keeps_voice_speaker_as_prefix(self):
+        # A WebVTT voice tag names the speaker, but clean_text used
+        # to strip it like any inline tag — and clean_text is what
+        # the TXT/ASS writers export and split pieces are cut from,
+        # so who spoke was lost in every export except SRT, which
+        # already turned the tag into a "Speaker: " prefix. The
+        # prefix now comes from clean_text itself; dialogue already
+        # carrying it is not prefixed twice, and a voice tag
+        # wrapping no dialogue adds nothing (the SRT writer used to
+        # manufacture a lone "Alice:" cue out of "<v Alice></v>",
+        # and a prefix here would turn an empty cue non-empty).
+        cue = Cue(start=1.0, end=3.0, text="<v Alice>Hello there</v>")
+        self.assertEqual(clean_text(cue.text), "Alice: Hello there")
+        self.assertEqual(clean_cues([cue])[0].text, "Alice: Hello there")
+        self.assertEqual(write_txt([cue]), "Alice: Hello there\n")
+        self.assertIn(",,Alice: Hello there", write_ass([cue]))
+        self.assertEqual(
+            clean_text("<v Alice><i>Alice:</i> Hi</v>"), "Alice: Hi"
+        )
+        self.assertEqual(clean_text("<v Alice></v>"), "")
+        self.assertEqual(clean_text("Hi <v Bob></v> there"), "Hi there")
+        self.assertNotIn("Alice:", write_srt([Cue(1.0, 2.0, "<v Alice></v>")]))
+        self.assertEqual(
+            [(i["level"], i["kind"]) for i in validate_cues([Cue(0.0, 2.0, "<v Alice></v>")])],
+            [("error", "empty")],
+        )
 
     def test_clean_rejects_non_finite_cue_timings(self):
         # A cue built directly with a NaN/inf timing used to poison
